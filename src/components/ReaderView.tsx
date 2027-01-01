@@ -31,14 +31,21 @@ import {
   estimateReadingSeconds,
   formatDuration,
 } from '../utils/speechUtils';
+import { extractTextFromPdfFile } from '../utils/pdfExtractor';
 
 interface ReaderViewProps {
   documents: SampleDocument[];
   activeDocId: string;
   customTitle: string;
   customText: string;
+  customMeta: { author: string; category: string } | null;
   onSelectDoc: (id: string) => void;
-  onCustomChange: (title: string, text: string) => void;
+  onCustomChange: (
+    title: string,
+    text: string,
+    meta?: { author: string; category: string } | null
+  ) => void;
+  onNotify: (message: string) => void;
   settings: ReaderSettings;
   onUpdateSettings: (partial: Partial<ReaderSettings>, restartSpeech?: boolean) => void;
   voices: VoiceInfo[];
@@ -68,8 +75,10 @@ export function ReaderView({
   activeDocId,
   customTitle,
   customText,
+  customMeta,
   onSelectDoc,
   onCustomChange,
+  onNotify,
   settings,
   onUpdateSettings,
   voices,
@@ -88,6 +97,10 @@ export function ReaderView({
 }: ReaderViewProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [isEditingCustom, setIsEditingCustom] = useState(false);
+  const [isParsingPdf, setIsParsingPdf] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSentenceRef = useRef<HTMLSpanElement | null>(null);
 
@@ -97,14 +110,14 @@ export function ReaderView({
       return {
         id: 'custom',
         title: customTitle.trim() || 'Custom Passage',
-        author: 'Your text',
-        category: 'Custom',
-        sourceLabel: 'Local paste',
+        author: customMeta?.author || 'Your text',
+        category: customMeta?.category || 'Custom',
+        sourceLabel: customMeta ? 'PDF import' : 'Local paste',
         body: customText,
       };
     }
     return documents.find((d) => d.id === activeDocId) || documents[0];
-  }, [activeDocId, customText, customTitle, documents, isCustomActive]);
+  }, [activeDocId, customMeta, customText, customTitle, documents, isCustomActive]);
 
   const totalWords = useMemo(() => countWords(activeDoc.body), [activeDoc.body]);
   const totalSeconds = useMemo(
@@ -142,20 +155,76 @@ export function ReaderView({
     });
   }, [currentSentenceIndex, status, settings.autoScroll]);
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const importFile = async (file: File) => {
+    setPdfError(null);
+    const isPdf =
+      file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+    if (isPdf) {
+      setIsParsingPdf(true);
+      setPdfStatus('Reading PDF…');
+      try {
+        const result = await extractTextFromPdfFile(file, (page, total) => {
+          setPdfStatus(`Reading page ${page} of ${total}…`);
+        });
+        const pageLabel = result.pageCount === 1 ? '1 page' : `${result.pageCount} pages`;
+        onCustomChange(result.title, result.text, {
+          author: 'PDF document',
+          category: pageLabel,
+        });
+        onSelectDoc('custom');
+        setIsEditingCustom(false);
+        onNotify(`Loaded PDF (${pageLabel})`);
+      } catch (err) {
+        setPdfError(
+          err instanceof Error ? err.message : 'Could not read text from this PDF file.'
+        );
+      } finally {
+        setIsParsingPdf(false);
+        setPdfStatus(null);
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
       if (content.trim()) {
-        onCustomChange(file.name.replace(/\.(txt|md)$/i, ''), content.trim());
+        onCustomChange(file.name.replace(/\.(txt|md)$/i, ''), content.trim(), null);
         onSelectDoc('custom');
         setIsEditingCustom(false);
       }
     };
     reader.readAsText(file);
+  };
+
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    void importFile(file);
     event.target.value = '';
+  };
+
+  const handleDragOver = (event: React.DragEvent) => {
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      setIsDraggingFile(true);
+    }
+  };
+
+  const handleDragLeave = (event: React.DragEvent) => {
+    if (event.currentTarget === event.target) {
+      setIsDraggingFile(false);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    setIsDraggingFile(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      void importFile(file);
+    }
   };
 
   const formattedRate = `${settings.rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
@@ -577,6 +646,12 @@ export function ReaderView({
         </div>
       )}
 
+      {pdfError && (
+        <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200">
+          {pdfError}
+        </div>
+      )}
+
       {!isSupported && !isMesm && (
         <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200">
           Browser speech synthesis is unavailable here. Switch to mesm-tts for instant local playback.
@@ -661,18 +736,31 @@ export function ReaderView({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt,.md,text/plain,text/markdown"
+              accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
               onChange={handleFileUpload}
               className="hidden"
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="w-full h-10 inline-flex items-center justify-center gap-2 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900 hover:border-slate-400 transition-colors cursor-pointer"
+              disabled={isParsingPdf}
+              className="w-full h-10 inline-flex items-center justify-center gap-2 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900 hover:border-slate-400 disabled:opacity-60 transition-colors cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import .txt or .md file</span>
+              {isParsingPdf ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span className="truncate">{pdfStatus || 'Reading PDF…'}</span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import PDF, .txt, or .md</span>
+                </>
+              )}
             </button>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 text-center">
+              Or drop a PDF directly onto the reader
+            </p>
           </div>
 
           <div className="pt-2 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
@@ -698,7 +786,16 @@ export function ReaderView({
           </div>
         </aside>
 
-        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-6 sm:px-12 py-10">
+        <article
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={`bg-white dark:bg-slate-900 border rounded-xl px-6 sm:px-12 py-10 transition-colors ${
+            isDraggingFile
+              ? 'border-blue-500 ring-2 ring-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20'
+              : 'border-slate-200 dark:border-slate-800'
+          }`}
+        >
           {isCustomActive && isEditingCustom ? (
             <div className="max-w-[68ch] space-y-4">
               <div className="flex items-center justify-between">

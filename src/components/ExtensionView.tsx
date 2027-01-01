@@ -58,7 +58,7 @@ export function ExtensionView({
             Chrome Extension Package
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Includes mesm-tts (Heart v5.9 HQ &amp; Turbo WebAssembly) bundled right inside the ZIP so it works 100% offline with zero server—plus Browser voice fallback.
+            Includes mesm-tts (Heart v5.9 HQ &amp; Turbo WebAssembly) and pdf.js bundled inside the ZIP so webpages and PDFs work 100% offline with zero server—plus Browser voice fallback.
           </p>
         </div>
 
@@ -90,20 +90,29 @@ export function ExtensionView({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onJumpToReaderAndPlay}
+                  className="h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Read full page
+                </button>
+                <button
+                  type="button"
+                  onClick={onJumpToReaderAndPlay}
+                  className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs font-semibold cursor-pointer"
+                >
+                  Read selection
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={onJumpToReaderAndPlay}
-                className="h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                className="w-full h-8 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 text-[11px] font-medium cursor-pointer"
               >
-                Read full page
-              </button>
-              <button
-                type="button"
-                onClick={onJumpToReaderAndPlay}
-                className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs font-semibold cursor-pointer"
-              >
-                Read selection
+                Open PDF reader (local or tab)
               </button>
             </div>
 
@@ -409,7 +418,7 @@ export function ExtensionView({
             Included Source Files
           </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Flat ZIP root · Manifest V3 · Bundled offline mesm-tts + Browser fallback
+            Flat ZIP root · Manifest V3 · Offline mesm-tts + PDF reader
           </span>
         </div>
 

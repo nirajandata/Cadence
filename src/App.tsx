@@ -92,6 +92,7 @@ export default function App() {
   const [customText, setCustomText] = useState<string>(
     'Paste any article, email, newsletter, or study notes here to hear it read aloud with mesm-tts and live word highlighting.'
   );
+  const [customMeta, setCustomMeta] = useState<{ author: string; category: string } | null>(null);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -228,11 +229,14 @@ export default function App() {
             activeDocId={activeDocId}
             customTitle={customTitle}
             customText={customText}
+            customMeta={customMeta}
             onSelectDoc={setActiveDocId}
-            onCustomChange={(title, text) => {
+            onCustomChange={(title, text, meta) => {
               setCustomTitle(title);
               setCustomText(text);
+              setCustomMeta(meta ?? null);
             }}
+            onNotify={showToast}
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
             voices={engine.voices}

@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import type { ExtensionFile, ReaderSettings } from '../types';
 import { MESM_BUNDLE_FILES } from './mesmClient';
+import { PDF_BUNDLE_FILES } from './pdfExtractor';
+import { buildPdfReaderAssets } from './pdfReaderExtension';
 
 export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
   const defaultConfig = {
@@ -21,9 +23,9 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.3.0',
+      version: '1.4.0',
       description:
-        'Offline Read Aloud webpage reader with bundled mesm-tts WebAssembly (Heart v5.9), click-to-read paragraphs, and live highlighting.',
+        'Offline Read Aloud for webpages and PDFs with bundled mesm-tts WebAssembly (Heart v5.9), click-to-read paragraphs, and live highlighting.',
       permissions: ['activeTab', 'scripting', 'storage', 'contextMenus', 'offscreen'],
       content_security_policy: {
         extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
@@ -246,9 +248,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 `;
 
   const backgroundJs = `// Cadence Read Aloud - Manifest V3 service worker
-const MENU_READ_SELECTION = 'cadence-read-selection';
-const MENU_READ_FROM_HERE = 'cadence-read-from-here';
-const MENU_READ_PAGE = 'cadence-read-page';
+const MENU_READ_ALOUD = 'cadence-read-aloud';
 const OFFSCREEN_URL = 'offscreen.html';
 let creatingOffscreen = null;
 
@@ -278,41 +278,61 @@ async function ensureOffscreen() {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
-      id: MENU_READ_FROM_HERE,
-      title: 'Read from this paragraph',
+      id: MENU_READ_ALOUD,
+      title: 'Read aloud with Cadence',
       contexts: ['page', 'selection'],
-    });
-    chrome.contextMenus.create({
-      id: MENU_READ_SELECTION,
-      title: 'Read selected text aloud',
-      contexts: ['selection'],
-    });
-    chrome.contextMenus.create({
-      id: MENU_READ_PAGE,
-      title: 'Read this page aloud',
-      contexts: ['page'],
     });
   });
 });
 
-async function sendToTab(tabId, message) {
+function isPdfUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl);
+    if (u.pathname.toLowerCase().endsWith('.pdf')) return true;
+    if (u.href.toLowerCase().includes('application/pdf')) return true;
+    if (/^\\/pdf(\\/|$)/i.test(u.pathname) && u.searchParams.has('file')) return true;
+  } catch {
+    return /\\.pdf($|[?#])/i.test(rawUrl);
+  }
+  return false;
+}
+
+function openPdfReader(srcUrl) {
+  const base = chrome.runtime.getURL('pdf-reader.html');
+  const url = srcUrl ? base + '?src=' + encodeURIComponent(srcUrl) : base;
+  chrome.tabs.create({ url });
+}
+
+async function sendToTab(tabId, message, tabUrl) {
+  if (isPdfUrl(tabUrl)) {
+    openPdfReader(tabUrl);
+    return;
+  }
   try {
     await chrome.tabs.sendMessage(tabId, message);
   } catch {
-    await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] });
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-    await chrome.tabs.sendMessage(tabId, message);
+    try {
+      await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      await chrome.tabs.sendMessage(tabId, message);
+    } catch {
+      openPdfReader(tabUrl && !/^chrome/i.test(tabUrl) ? tabUrl : '');
+    }
   }
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id) return;
-  if (info.menuItemId === MENU_READ_FROM_HERE) {
-    sendToTab(tab.id, { type: 'CADENCE_READ_FROM_HERE' });
-  } else if (info.menuItemId === MENU_READ_SELECTION) {
-    sendToTab(tab.id, { type: 'CADENCE_READ_SELECTION' });
-  } else if (info.menuItemId === MENU_READ_PAGE) {
-    sendToTab(tab.id, { type: 'CADENCE_READ_PAGE' });
+  if (info.menuItemId === MENU_READ_ALOUD) {
+    sendToTab(
+      tab.id,
+      {
+        type: 'CADENCE_SMART_READ',
+        selectionText: info.selectionText || '',
+      },
+      tab.url
+    );
   }
 });
 
@@ -320,12 +340,14 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'toggle-read-aloud') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id) {
-    sendToTab(tab.id, { type: 'CADENCE_TOGGLE' });
+    sendToTab(tab.id, { type: 'CADENCE_TOGGLE' }, tab.url);
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type === 'CADENCE_MESM_CMD') {
+  if (msg?.type === 'CADENCE_OPEN_PDF_READER') {
+    openPdfReader(msg.src || '');
+  } else if (msg?.type === 'CADENCE_MESM_CMD') {
     const tabId = sender.tab?.id ?? msg.tabId ?? null;
     ensureOffscreen().then(() => {
       chrome.runtime.sendMessage({
@@ -521,7 +543,6 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   let highlightStyleEl = null;
   let browserWordTimer = null;
   let browserWordStartTimer = null;
-  let lastContextPoint = null;
   let runToken = 0;
 
   function loadSettings() {
@@ -963,15 +984,6 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     speakCurrent();
   }
 
-  function handleContextMenu(e) {
-    const block = e.target.closest ? e.target.closest(BLOCK_SELECTOR) : null;
-    lastContextPoint = {
-      x: e.clientX,
-      y: e.clientY,
-      el: block && isReadableBlock(block) ? block : null,
-    };
-  }
-
   function ensureBar() {
     if (barEl && document.body.contains(barEl)) {
       syncClickModeClass();
@@ -1251,25 +1263,131 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     speakCurrent();
   }
 
-  async function startFromLastContextPoint() {
-    await loadSettings();
-    items = extractPageBlocks();
-    if (!items.length) return;
-    let idx = 0;
-    if (lastContextPoint?.el) {
-      const found = findSentenceIndexForPoint(lastContextPoint.el, lastContextPoint.x, lastContextPoint.y);
-      if (found >= 0) idx = found;
+  function getNormalizedOffsetForDomPoint(el, textMap, targetNode, targetOffset) {
+    if (!textMap || !textMap.map.length || !targetNode || !el.contains(targetNode)) return -1;
+    if (targetNode.nodeType === Node.TEXT_NODE) {
+      for (let i = 0; i < textMap.map.length; i += 1) {
+        const pt = textMap.map[i];
+        if (pt.node === targetNode && pt.offset >= targetOffset) {
+          return i;
+        }
+      }
+      for (let i = textMap.map.length - 1; i >= 0; i -= 1) {
+        if (textMap.map[i].node === targetNode) {
+          return i;
+        }
+      }
     }
-    currentIndex = idx;
-    ensureBar();
-    speakCurrent();
+    for (let i = 0; i < textMap.map.length; i += 1) {
+      const pt = textMap.map[i];
+      try {
+        const r = document.createRange();
+        r.setStart(targetNode, targetOffset);
+        r.collapse(true);
+        if (r.comparePoint(pt.node, pt.offset) >= 0) {
+          return i;
+        }
+      } catch {
+        break;
+      }
+    }
+    return 0;
   }
 
-  async function startSelection() {
+  function findSentenceIndexForSelection(range) {
+    if (!range || !items.length) return -1;
+    const startEl =
+      range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    if (!startEl) return -1;
+
+    let firstForBlock = -1;
+    let blockEl = null;
+    let textMap = null;
+    const closestBlock = startEl.closest ? startEl.closest(BLOCK_SELECTOR) : null;
+
+    if (closestBlock) {
+      for (let i = 0; i < items.length; i += 1) {
+        if (items[i].el === closestBlock) {
+          firstForBlock = i;
+          blockEl = closestBlock;
+          textMap = items[i].textMap;
+          break;
+        }
+      }
+    }
+
+    if (firstForBlock === -1) {
+      for (let i = 0; i < items.length; i += 1) {
+        const el = items[i].el;
+        if (!el) continue;
+        try {
+          if (el.contains(range.startContainer)) {
+            firstForBlock = i;
+            blockEl = el;
+            textMap = items[i].textMap;
+            break;
+          }
+          if (range.comparePoint(el, 0) >= 0) {
+            return i;
+          }
+        } catch {
+          // ignore cross-tree nodes
+        }
+      }
+    }
+
+    if (firstForBlock === -1 || !blockEl || !textMap) return -1;
+
+    const selOffset = getNormalizedOffsetForDomPoint(
+      blockEl,
+      textMap,
+      range.startContainer,
+      range.startOffset
+    );
+    if (selOffset >= 0) {
+      for (let i = firstForBlock; i < items.length && items[i].el === blockEl; i += 1) {
+        if (selOffset >= items[i].startOffset && selOffset <= items[i].endOffset) {
+          return i;
+        }
+      }
+      for (let i = firstForBlock; i < items.length && items[i].el === blockEl; i += 1) {
+        if (items[i].startOffset >= selOffset) {
+          return i;
+        }
+      }
+    }
+    return firstForBlock;
+  }
+
+  async function startSmartRead(fallbackSelectionText) {
     await loadSettings();
     const sel = window.getSelection();
-    const selectedText = sel?.toString().trim() || '';
-    if (!selectedText) return startPage();
+    const selectedText = sel?.toString().trim() || String(fallbackSelectionText || '').trim();
+    if (!selectedText) {
+      return startPage(0);
+    }
+
+    items = extractPageBlocks();
+    if (items.length && sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const idx = findSentenceIndexForSelection(sel.getRangeAt(0));
+      if (idx >= 0) {
+        currentIndex = idx;
+        ensureBar();
+        speakCurrent();
+        return;
+      }
+    }
+
+    return startSelection(selectedText);
+  }
+
+  async function startSelection(fallbackText) {
+    await loadSettings();
+    const sel = window.getSelection();
+    const selectedText = sel?.toString().trim() || String(fallbackText || '').trim();
+    if (!selectedText) return startPage(0);
 
     let selItems = [];
     if (sel && sel.rangeCount > 0) {
@@ -1314,7 +1432,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'CADENCE_READ_PAGE') startPage(0);
-    if (msg?.type === 'CADENCE_READ_FROM_HERE') startFromLastContextPoint();
+    if (msg?.type === 'CADENCE_SMART_READ') startSmartRead(msg.selectionText);
     if (msg?.type === 'CADENCE_READ_SELECTION') startSelection();
     if (msg?.type === 'CADENCE_TOGGLE') togglePlayPause();
     if (msg?.type === 'CADENCE_STOP') stopAndClose();
@@ -1353,7 +1471,6 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
   document.addEventListener('pointermove', handlePointerMove, true);
   document.addEventListener('click', handleDocumentClick, true);
-  document.addEventListener('contextmenu', handleContextMenu, true);
   window.speechSynthesis.addEventListener('voiceschanged', populateVoiceSelect);
 })();
 `;
@@ -1376,6 +1493,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       <button id="read-page" class="primary">Read full page</button>
       <button id="read-selection">Read selection</button>
     </div>
+
+    <button id="open-pdf" type="button" class="pdf-btn">Open PDF reader (local or tab)</button>
 
     <div class="field">
       <label>Voice engine</label>
@@ -1491,7 +1610,20 @@ h1 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+  margin-bottom: 8px;
+}
+.pdf-btn {
+  width: 100%;
+  height: 32px;
   margin-bottom: 14px;
+  background: #111827;
+  border: 1px dashed #334155;
+  color: #cbd5e1;
+  font-size: 11px;
+}
+.pdf-btn:hover {
+  background: #1e293b;
+  color: #f8fafc;
 }
 button {
   height: 36px;
@@ -1676,15 +1808,38 @@ function populateVoices() {
   });
 }
 
+function isPdfUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl);
+    if (u.pathname.toLowerCase().endsWith('.pdf')) return true;
+    if (u.href.toLowerCase().includes('application/pdf')) return true;
+    if (/^\\/pdf(\\/|$)/i.test(u.pathname) && u.searchParams.has('file')) return true;
+  } catch {
+    return /\\.pdf($|[?#])/i.test(rawUrl);
+  }
+  return false;
+}
+
 async function notifyActiveTab(payload) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
+  if (payload?.type === 'CADENCE_READ_PAGE' && isPdfUrl(tab.url)) {
+    chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url });
+    return;
+  }
   try {
     await chrome.tabs.sendMessage(tab.id, payload);
   } catch {
-    await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content.css'] });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-    await chrome.tabs.sendMessage(tab.id, payload);
+    try {
+      await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content.css'] });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      await chrome.tabs.sendMessage(tab.id, payload);
+    } catch {
+      if (payload?.type === 'CADENCE_READ_PAGE') {
+        chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url || '' });
+      }
+    }
   }
 }
 
@@ -1744,6 +1899,13 @@ document.getElementById('read-selection').addEventListener('click', () => {
   window.close();
 });
 
+document.getElementById('open-pdf').addEventListener('click', async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const src = tab?.url && isPdfUrl(tab.url) ? tab.url : '';
+  chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src });
+  window.close();
+});
+
 document.getElementById('test-voice').addEventListener('click', () => {
   if (current.engineMode === 'mesm') {
     chrome.runtime.sendMessage({
@@ -1773,7 +1935,8 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
 ## Features
 
 - **Offline mesm-tts**: Runs locally in an MV3 offscreen document using pure WebAssembly (no GPU, no server, no API key, works even on strict-CSP sites like Gmail and GitHub).
-- **Click to read**: Hover and click any paragraph or sentence while the floating bar is open (or right-click -> **Read from this paragraph**) to jump straight there and reread from that point.
+- **PDF reading (offline)**: Includes a built-in PDF Reader powered by bundled \`pdf.js\` (\`pdfjs/\`). Right-click or press **Alt+Shift+R** on any PDF tab, or click **Open PDF reader** in the popup to drop in a local \`.pdf\` file.
+- **Click to read**: Hover and click any paragraph or sentence while the floating bar is open, or highlight text and right-click -> **Read aloud with Cadence** to start from there (with nothing selected, it starts from the first paragraph).
 - **Sentence & word highlighter**: Live CSS Custom Highlight API highlighting synced to mesm-tts audio and Browser speech boundaries.
 
 ## Quick Install (Chrome, Edge, Brave, Arc)
@@ -1784,6 +1947,8 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
 4. Click **Load unpacked** and select the extracted folder that directly contains \`manifest.json\`.
 5. Pin **Cadence** to your toolbar and press **Alt+Shift+R** on any article to listen.
 `;
+
+  const { pdfReaderHtml, pdfReaderCss, pdfReaderJs } = buildPdfReaderAssets(defaultConfig);
 
   return [
     {
@@ -1839,6 +2004,24 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
       language: 'javascript',
       description: 'Handles offline mesm-tts model switching, highlight preferences, and chrome.storage.sync.',
       content: popupJs,
+    },
+    {
+      path: 'pdf-reader.html',
+      language: 'html',
+      description: 'Dedicated offline PDF reader page with page jump, drag-and-drop, and playback bar.',
+      content: pdfReaderHtml,
+    },
+    {
+      path: 'pdf-reader.css',
+      language: 'css',
+      description: 'Dark-mode styling and sentence/word highlight themes for the PDF reader.',
+      content: pdfReaderCss,
+    },
+    {
+      path: 'pdf-reader.js',
+      language: 'javascript',
+      description: 'Extracts PDF text with bundled pdf.js and plays via offline mesm-tts or Browser voice.',
+      content: pdfReaderJs,
     },
     {
       path: 'README.md',
@@ -1930,6 +2113,23 @@ export async function downloadExtensionZip(settings: ReaderSettings): Promise<vo
     );
     mesmAssets.forEach(({ relPath, data }) => {
       mesmFolder.file(relPath, data);
+    });
+  }
+
+  // Bundle the local pdfjs-dist runtime & worker so PDF reading works 100% offline
+  const pdfjsFolder = zip.folder('pdfjs');
+  if (pdfjsFolder) {
+    const pdfAssets = await Promise.all(
+      PDF_BUNDLE_FILES.map(async (relPath) => {
+        const res = await fetch(`/pdfjs/${relPath}`);
+        if (!res.ok) {
+          throw new Error(`Failed to bundle pdf.js asset: ${relPath}`);
+        }
+        return { relPath, data: await res.arrayBuffer() };
+      })
+    );
+    pdfAssets.forEach(({ relPath, data }) => {
+      pdfjsFolder.file(relPath, data);
     });
   }
 
