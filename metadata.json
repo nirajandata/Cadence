@@ -1,0 +1,6 @@
+{
+  "name": "Cadence — Free Read Aloud Extension",
+  "description": "A free, Microsoft Read Aloud–style Chrome extension with natural voices, adjustable reading speeds, live word highlighting, and one-click extension packaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
