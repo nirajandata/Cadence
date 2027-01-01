@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import type { ExtensionFile, ReaderSettings } from '../types';
 import { MESM_BUNDLE_FILES } from './mesmClient';
-import { PDF_BUNDLE_FILES } from './pdfExtractor';
+import { PDF_BUNDLE_FILES } from './pdfDocument';
 import { buildPdfReaderAssets } from './pdfReaderExtension';
 
 export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
@@ -23,10 +23,11 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.4.0',
+      version: '1.5.2',
       description:
         'Offline Read Aloud for webpages and PDFs with bundled mesm-tts WebAssembly (Heart v5.9), click-to-read paragraphs, and live highlighting.',
       permissions: ['activeTab', 'scripting', 'storage', 'contextMenus', 'offscreen'],
+      host_permissions: ['file:///*'],
       content_security_policy: {
         extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
       },
@@ -280,7 +281,7 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({
       id: MENU_READ_ALOUD,
       title: 'Read aloud with Cadence',
-      contexts: ['page', 'selection'],
+      contexts: ['page', 'selection', 'frame'],
     });
   });
 });
@@ -298,15 +299,27 @@ function isPdfUrl(rawUrl) {
   return false;
 }
 
-function openPdfReader(srcUrl) {
+function isCadencePdfTab(rawUrl) {
+  return typeof rawUrl === 'string' && rawUrl.startsWith(chrome.runtime.getURL('pdf-reader.html'));
+}
+
+function openPdfReader(srcUrl, replaceTabId) {
   const base = chrome.runtime.getURL('pdf-reader.html');
   const url = srcUrl ? base + '?src=' + encodeURIComponent(srcUrl) : base;
-  chrome.tabs.create({ url });
+  if (typeof replaceTabId === 'number' && replaceTabId >= 0) {
+    chrome.tabs.update(replaceTabId, { url });
+  } else {
+    chrome.tabs.create({ url });
+  }
 }
 
 async function sendToTab(tabId, message, tabUrl) {
+  if (isCadencePdfTab(tabUrl)) {
+    chrome.tabs.sendMessage(tabId, { type: 'CADENCE_PDF_TOGGLE' }).catch(() => {});
+    return;
+  }
   if (isPdfUrl(tabUrl)) {
-    openPdfReader(tabUrl);
+    openPdfReader(tabUrl, tabId);
     return;
   }
   try {
@@ -317,7 +330,7 @@ async function sendToTab(tabId, message, tabUrl) {
       await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
       await chrome.tabs.sendMessage(tabId, message);
     } catch {
-      openPdfReader(tabUrl && !/^chrome/i.test(tabUrl) ? tabUrl : '');
+      openPdfReader(tabUrl && !/^chrome/i.test(tabUrl) ? tabUrl : '', tabId);
     }
   }
 }
@@ -346,7 +359,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === 'CADENCE_OPEN_PDF_READER') {
-    openPdfReader(msg.src || '');
+    openPdfReader(msg.src || '', typeof msg.tabId === 'number' ? msg.tabId : undefined);
   } else if (msg?.type === 'CADENCE_MESM_CMD') {
     const tabId = sender.tab?.id ?? msg.tabId ?? null;
     ensureOffscreen().then(() => {
@@ -1825,7 +1838,7 @@ async function notifyActiveTab(payload) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
   if (payload?.type === 'CADENCE_READ_PAGE' && isPdfUrl(tab.url)) {
-    chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url });
+    chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url, tabId: tab.id });
     return;
   }
   try {
@@ -1837,7 +1850,7 @@ async function notifyActiveTab(payload) {
       await chrome.tabs.sendMessage(tab.id, payload);
     } catch {
       if (payload?.type === 'CADENCE_READ_PAGE') {
-        chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url || '' });
+        chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src: tab.url || '', tabId: tab.id });
       }
     }
   }
@@ -1901,8 +1914,12 @@ document.getElementById('read-selection').addEventListener('click', () => {
 
 document.getElementById('open-pdf').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const src = tab?.url && isPdfUrl(tab.url) ? tab.url : '';
-  chrome.runtime.sendMessage({ type: 'CADENCE_OPEN_PDF_READER', src });
+  const isPdf = Boolean(tab?.url && isPdfUrl(tab.url));
+  chrome.runtime.sendMessage({
+    type: 'CADENCE_OPEN_PDF_READER',
+    src: isPdf ? tab.url : '',
+    tabId: isPdf ? tab.id : undefined,
+  });
   window.close();
 });
 
@@ -1935,7 +1952,7 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
 ## Features
 
 - **Offline mesm-tts**: Runs locally in an MV3 offscreen document using pure WebAssembly (no GPU, no server, no API key, works even on strict-CSP sites like Gmail and GitHub).
-- **PDF reading (offline)**: Includes a built-in PDF Reader powered by bundled \`pdf.js\` (\`pdfjs/\`). Right-click or press **Alt+Shift+R** on any PDF tab, or click **Open PDF reader** in the popup to drop in a local \`.pdf\` file.
+- **PDF reading (offline)**: Includes a real canvas-rendered PDF viewer powered by bundled \`pdf.js\` (\`pdfjs/\`) with highlights drawn right over the PDF page. Right-click or press **Alt+Shift+R** on any PDF tab, or click **Open PDF reader** in the popup for local \`.pdf\` files.
 - **Click to read**: Hover and click any paragraph or sentence while the floating bar is open, or highlight text and right-click -> **Read aloud with Cadence** to start from there (with nothing selected, it starts from the first paragraph).
 - **Sentence & word highlighter**: Live CSS Custom Highlight API highlighting synced to mesm-tts audio and Browser speech boundaries.
 
@@ -2020,7 +2037,7 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
     {
       path: 'pdf-reader.js',
       language: 'javascript',
-      description: 'Extracts PDF text with bundled pdf.js and plays via offline mesm-tts or Browser voice.',
+      description: 'Renders real PDF pages with pdf.js, draws word/sentence highlights directly over pages, and plays via mesm-tts.',
       content: pdfReaderJs,
     },
     {

@@ -10,7 +10,7 @@ It bundles [mesm-tts](https://github.com/mesmertech/mesm-tts) (Heart v5.9 HQ & T
 - **Context-aware pronunciation** — handles common English heteronyms like *lives* (verb vs. noun), *live*, *read*, *lead*, *wind*, *tear*, *minute*, and *resume*.
 - **Click to read & live highlighting** — click any sentence or paragraph to jump there, with synced sentence and word highlighting (4 styles, 4 colors, 0.5×–3.0× speed).
 - **Smart right-click** — one **Read aloud with Cadence** menu item: starts from your selected text if you highlighted something, or from the top of the page if you didn't.
-- **PDF support** — drop a `.pdf` into the web reader, or use the extension's built-in offline PDF reader on PDF tabs and local files.
+- **PDF support** — reads real rendered PDF pages directly with highlights overlaid on the page (no plain-text copy), both in the web reader and in the extension's offline PDF viewer.
 
 ## Run locally
 

@@ -12,7 +12,7 @@ export function buildPdfReaderAssets(defaultConfig: Record<string, unknown>) {
       <div class="brand">
         <span class="logo" aria-hidden="true"></span>
         <span class="brand-name">Cadence</span>
-        <span class="brand-sub">PDF Reader</span>
+        <span id="doc-title-bar" class="brand-sub">PDF Reader</span>
       </div>
 
       <div class="controls">
@@ -33,6 +33,12 @@ export function buildPdfReaderAssets(defaultConfig: Record<string, unknown>) {
         </select>
         <select id="voice-select" aria-label="Voice or model"></select>
 
+        <span class="divider"></span>
+
+        <button id="zoom-out-btn" type="button" class="hidden" title="Zoom out">−</button>
+        <span id="zoom-label" class="mono hidden">100%</span>
+        <button id="zoom-in-btn" type="button" class="hidden" title="Zoom in">+</button>
+
         <select id="page-jump" aria-label="Jump to page" class="hidden"></select>
         <span id="progress-label" class="mono muted">0/0</span>
 
@@ -50,7 +56,7 @@ export function buildPdfReaderAssets(defaultConfig: Record<string, unknown>) {
         <div class="empty-card">
           <h1>Open a PDF to read aloud</h1>
           <p id="empty-desc">
-            Runs 100% offline with bundled <strong>mesm-tts</strong> (Heart v5.9) or Browser voices, with click-to-read jumping and live sentence &amp; word highlighting.
+            Renders your real PDF pages with click-to-read and live word highlighting drawn directly over the page — powered offline by <strong>mesm-tts</strong> (Heart v5.9) or Browser voices.
           </p>
           <button id="choose-btn" type="button" class="primary lg">Choose PDF file</button>
           <p class="hint">Or drag and drop a .pdf file anywhere on this page.</p>
@@ -59,19 +65,12 @@ export function buildPdfReaderAssets(defaultConfig: Record<string, unknown>) {
 
       <section id="loading-state" class="empty hidden">
         <div class="empty-card">
-          <h2 id="loading-title">Extracting PDF text…</h2>
-          <p id="loading-detail" class="muted">Preparing paragraphs for natural playback.</p>
+          <h2>Opening PDF…</h2>
+          <p id="loading-detail" class="muted">Rendering pages and indexing sentences.</p>
         </div>
       </section>
 
-      <article id="reader" class="reader hidden">
-        <div class="doc-header">
-          <div id="doc-meta" class="doc-meta"></div>
-          <h1 id="doc-title" class="doc-title"></h1>
-          <p class="doc-hint">Click any sentence to start reading from that point. Space pauses or resumes.</p>
-        </div>
-        <div id="pages-root" class="pages"></div>
-      </article>
+      <div id="pdf-viewer" class="pdf-viewer hidden"></div>
     </main>
 
     <script type="module" src="pdf-reader.js"></script>
@@ -107,14 +106,14 @@ body {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 30;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 20px;
-  background: rgba(11, 17, 32, 0.94);
+  gap: 10px;
+  padding: 10px 18px;
+  background: rgba(11, 17, 32, 0.96);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid #1e293b;
 }
@@ -122,13 +121,14 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .logo {
   width: 22px;
   height: 22px;
   border-radius: 6px;
   background: #2563eb;
-  display: inline-block;
+  flex-shrink: 0;
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
 }
 .brand-name {
@@ -138,9 +138,13 @@ body {
 }
 .brand-sub {
   font-size: 12px;
-  color: #64748b;
-  padding-left: 6px;
+  color: #94a3b8;
+  padding-left: 8px;
   border-left: 1px solid #334155;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .controls {
@@ -153,7 +157,7 @@ body {
   width: 1px;
   height: 20px;
   background: #334155;
-  margin: 0 4px;
+  margin: 0 3px;
 }
 button,
 .file-btn {
@@ -162,15 +166,15 @@ button,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 600;
   color: #e2e8f0;
   background: #1e293b;
   border: 1px solid #334155;
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease;
 }
 button:hover,
 .file-btn:hover {
@@ -184,7 +188,7 @@ button.primary {
   background: #2563eb;
   border-color: #2563eb;
   color: #ffffff;
-  padding: 0 14px;
+  padding: 0 13px;
 }
 button.primary:hover {
   background: #3b82f6;
@@ -195,10 +199,10 @@ button.lg {
   font-size: 13px;
 }
 select {
-  height: 32px;
-  max-width: 170px;
+  height: 30px;
+  max-width: 160px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid #334155;
   background: #0f172a;
   color: #f1f5f9;
@@ -206,19 +210,18 @@ select {
 }
 
 .container {
-  max-width: 820px;
-  margin: 0 auto;
-  padding: 28px 20px 64px;
-  min-height: calc(100vh - 60px);
+  min-height: calc(100vh - 54px);
+  padding: 20px 16px 64px;
 }
 .container.dragging {
   outline: 2px dashed #3b82f6;
-  outline-offset: -12px;
+  outline-offset: -10px;
   background: rgba(37, 99, 235, 0.06);
 }
 
 .banner {
-  margin-bottom: 18px;
+  max-width: 680px;
+  margin: 0 auto 18px;
   padding: 12px 14px;
   border-radius: 10px;
   background: rgba(180, 83, 9, 0.18);
@@ -260,129 +263,64 @@ select {
   color: #64748b;
 }
 
-.reader {
-  background: #0f172a;
-  border: 1px solid #1e293b;
-  border-radius: 14px;
-  padding: 36px 40px;
-}
-@media (max-width: 640px) {
-  .reader {
-    padding: 24px 20px;
-  }
-}
-.doc-header {
-  padding-bottom: 20px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid #1e293b;
-}
-.doc-meta {
-  font-size: 12px;
-  color: #94a3b8;
-}
-.doc-title {
-  margin: 8px 0 6px;
-  font-size: 28px;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  color: #f8fafc;
-  font-family: Georgia, "Times New Roman", serif;
-}
-.doc-hint {
-  margin: 0;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.pages {
+.pdf-viewer {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  align-items: center;
+  gap: 20px;
+  overflow-x: auto;
 }
-.page-block {
-  scroll-margin-top: 84px;
+.pdf-page-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  scroll-margin-top: 72px;
 }
-.page-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #64748b;
-  margin-bottom: 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+.pdf-page-wrap {
+  position: relative;
+  background: #ffffff;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  user-select: none;
 }
-.pdf-para {
-  margin: 0 0 18px;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 18px;
-  line-height: 1.8;
-  color: #e2e8f0;
-}
-.sent {
+.pdf-page-wrap.hovering {
   cursor: pointer;
-  border-radius: 4px;
-  padding: 1px 2px;
-  margin-right: 3px;
-  transition: background-color 120ms ease;
 }
-.sent:hover {
-  background: rgba(148, 163, 184, 0.14);
+.pdf-page-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
-.word {
-  border-radius: 3px;
-  padding: 0 1px;
+.pdf-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
-
-/* Highlight themes */
-.sent.active-amber {
-  background: rgba(250, 204, 21, 0.24);
+.pdf-hover-rect {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(59, 130, 246, 0.12);
+  outline: 1px dashed rgba(59, 130, 246, 0.5);
 }
-.word.active-amber {
-  background: rgba(250, 204, 21, 0.65);
-  color: #0f172a;
+.pdf-hl-rect {
+  position: absolute;
+  border-radius: 2px;
+  mix-blend-mode: multiply;
 }
-.sent.active-blue {
-  background: rgba(59, 130, 246, 0.26);
+.pdf-ul-rect {
+  position: absolute;
+  border-bottom: 2.5px solid #f59e0b;
 }
-.word.active-blue {
-  background: rgba(59, 130, 246, 0.72);
-  color: #ffffff;
-}
-.sent.active-mint {
-  background: rgba(16, 185, 129, 0.24);
-}
-.word.active-mint {
-  background: rgba(16, 185, 129, 0.68);
-  color: #052e16;
-}
-.sent.active-lavender {
-  background: rgba(139, 92, 246, 0.26);
-}
-.word.active-lavender {
-  background: rgba(139, 92, 246, 0.72);
-  color: #ffffff;
-}
-
-.sent.underline-amber {
-  text-decoration: underline 2.5px #facc15;
-  text-underline-offset: 4px;
-}
-.sent.underline-blue {
-  text-decoration: underline 2.5px #60a5fa;
-  text-underline-offset: 4px;
-}
-.sent.underline-mint {
-  text-decoration: underline 2.5px #34d399;
-  text-underline-offset: 4px;
-}
-.sent.underline-lavender {
-  text-decoration: underline 2.5px #a78bfa;
-  text-underline-offset: 4px;
+.pdf-page-caption {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #64748b;
 }
 `;
 
-  const pdfReaderJs = `// Cadence offline PDF Reader powered by bundled pdfjs-dist + mesm-tts offscreen engine
+  const pdfReaderJs = `// Cadence offline visual PDF Viewer powered by bundled pdfjs-dist + mesm-tts offscreen engine
 import * as pdfjsLib from './pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('pdfjs/pdf.worker.min.mjs');
@@ -392,7 +330,16 @@ const DEFAULT_CONFIG = ${JSON.stringify(defaultConfig, null, 2)};
 const NATURAL_RE = /natural|neural|multilingual|online|aria|jenny|guy|ava|andrew|emma|brian|sonia|ryan|libby|clara/i;
 const ENHANCED_RE = /enhanced|premium|google uk english female|google uk english|google us english|google|samantha|daniel|moira|tessa|karen/i;
 const ROBOTIC_RE = /microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|espeak|festival|compact|zarvox|fred|albert|ralph|bruce/i;
+const ABBREV_RE = /^(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|al|e\\.g|i\\.e)\\.$/i;
 
+const COLOR_STYLES = {
+  amber: { sentenceBg: 'rgba(250, 204, 21, 0.28)', wordBg: 'rgba(245, 158, 11, 0.56)', underline: '#f59e0b' },
+  blue: { sentenceBg: 'rgba(59, 130, 246, 0.26)', wordBg: 'rgba(37, 99, 235, 0.52)', underline: '#3b82f6' },
+  mint: { sentenceBg: 'rgba(16, 185, 129, 0.24)', wordBg: 'rgba(5, 150, 105, 0.48)', underline: '#10b981' },
+  lavender: { sentenceBg: 'rgba(139, 92, 246, 0.26)', wordBg: 'rgba(124, 58, 237, 0.52)', underline: '#8b5cf6' },
+};
+
+const docTitleBar = document.getElementById('doc-title-bar');
 const prevBtn = document.getElementById('prev-btn');
 const playBtn = document.getElementById('play-btn');
 const nextBtn = document.getElementById('next-btn');
@@ -402,6 +349,9 @@ const fasterBtn = document.getElementById('faster-btn');
 const rateLabel = document.getElementById('rate-label');
 const engineSelect = document.getElementById('engine-select');
 const voiceSelect = document.getElementById('voice-select');
+const zoomOutBtn = document.getElementById('zoom-out-btn');
+const zoomLabel = document.getElementById('zoom-label');
+const zoomInBtn = document.getElementById('zoom-in-btn');
 const pageJump = document.getElementById('page-jump');
 const progressLabel = document.getElementById('progress-label');
 const fileInput = document.getElementById('file-input');
@@ -412,14 +362,20 @@ const emptyState = document.getElementById('empty-state');
 const emptyDesc = document.getElementById('empty-desc');
 const loadingState = document.getElementById('loading-state');
 const loadingDetail = document.getElementById('loading-detail');
-const readerEl = document.getElementById('reader');
-const docMeta = document.getElementById('doc-meta');
-const docTitle = document.getElementById('doc-title');
-const pagesRoot = document.getElementById('pages-root');
+const pdfViewer = document.getElementById('pdf-viewer');
 
 let config = { ...DEFAULT_CONFIG };
+let pdfDoc = null;
+let pageLayouts = [];
+let pageEls = new Map();
+let pageSentencesMap = new Map();
+let pageRenderTasks = new Map();
+let pageRenderedScale = new Map();
+let observer = null;
+let zoom = 1.0;
+let fitScale = 1.15;
+
 let sentences = [];
-let sentenceEls = [];
 let currentIndex = 0;
 let currentWordIndex = -1;
 let currentStops = [];
@@ -427,6 +383,7 @@ let state = 'idle';
 let runToken = 0;
 let browserWordTimer = null;
 let browserWordStartTimer = null;
+let lastHighlightedPage = null;
 
 function showBanner(msg) {
   if (!msg) {
@@ -440,6 +397,185 @@ function showBanner(msg) {
 
 function formatRate(val) {
   return Number(val).toFixed(2).replace(/\\.00$/, '') + '×';
+}
+
+function charWidthWeight(ch) {
+  if (ch === ' ') return 0.52;
+  if (/[iljtfr.,:;!'|\`()\\[\\]]/.test(ch)) return 0.55;
+  if (/[mwMW@%#]/.test(ch)) return 1.38;
+  if (/[A-Z]/.test(ch)) return 1.12;
+  return 1.0;
+}
+
+function isSentenceEnd(word) {
+  if (!/[.!?]["'”’)\\]]*$/.test(word)) return false;
+  if (ABBREV_RE.test(word)) return false;
+  if (/^[A-Z]\\.$/.test(word)) return false;
+  return true;
+}
+
+function mergeLineRects(words) {
+  if (!words.length) return [];
+  const groups = [];
+  for (const w of words) {
+    const r = w.rect;
+    const prev = groups[groups.length - 1];
+    if (prev) {
+      const ref = prev[prev.length - 1];
+      const sameLine = Math.abs(r.y - ref.y) < Math.max(0.008, Math.min(r.h, ref.h) * 0.55);
+      const closeX = r.x >= ref.x - 0.01 && r.x - (ref.x + ref.w) < 0.08;
+      if (sameLine && closeX) {
+        prev.push(r);
+        continue;
+      }
+    }
+    groups.push([r]);
+  }
+  return groups.map((g) => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const r of g) {
+      minX = Math.min(minX, r.x);
+      minY = Math.min(minY, r.y);
+      maxX = Math.max(maxX, r.x + r.w);
+      maxY = Math.max(maxY, r.y + r.h);
+    }
+    return {
+      x: Math.max(0, minX - 0.002),
+      y: Math.max(0, minY - 0.001),
+      w: Math.min(1, maxX - minX + 0.004),
+      h: Math.min(1, maxY - minY + 0.002),
+    };
+  });
+}
+
+function buildPageSentences(items, pageNumber, vpW, vpH, vpTransform, startIndex) {
+  const safeW = Math.max(1, vpW);
+  const safeH = Math.max(1, vpH);
+  const rawWords = [];
+
+  for (const item of items) {
+    const str = typeof item.str === 'string' ? item.str : '';
+    if (!str.trim() || !Array.isArray(item.transform)) continue;
+
+    const tx = pdfjsLib.Util.transform(vpTransform, item.transform);
+    const fontH = Math.hypot(tx[2], tx[3]) || Math.abs(item.height || 12) || 12;
+    const itemW = Math.max(2, Math.abs(item.width || str.length * fontH * 0.5));
+    const itemLeft = tx[4];
+    const itemTop = tx[5] - fontH * 0.86;
+    const itemH = fontH * 1.16;
+
+    const cum = [0];
+    let totalW = 0;
+    for (let i = 0; i < str.length; i += 1) {
+      totalW += charWidthWeight(str[i]);
+      cum.push(totalW);
+    }
+    const normTotal = totalW || 1;
+
+    const re = /\\S+/g;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      const word = m[0];
+      const sFrac = cum[m.index] / normTotal;
+      const eFrac = cum[m.index + word.length] / normTotal;
+      const x = itemLeft + sFrac * itemW;
+      const w = Math.max(2, (eFrac - sFrac) * itemW);
+
+      rawWords.push({
+        word,
+        rect: {
+          x: Math.max(0, Math.min(1, x / safeW)),
+          y: Math.max(0, Math.min(1, itemTop / safeH)),
+          w: Math.max(0.002, Math.min(1, w / safeW)),
+          h: Math.max(0.006, Math.min(1, itemH / safeH)),
+        },
+        baselineY: tx[5],
+        fontH,
+      });
+    }
+  }
+
+  if (!rawWords.length) return [];
+
+  const lineGaps = [];
+  for (let i = 1; i < rawWords.length; i += 1) {
+    const dy = Math.abs(rawWords[i].baselineY - rawWords[i - 1].baselineY);
+    if (dy > 4 && dy < 60) lineGaps.push(dy);
+  }
+  lineGaps.sort((a, b) => a - b);
+  const typicalGap = lineGaps.length ? lineGaps[Math.floor((lineGaps.length - 1) * 0.25)] : 14;
+  const breakGap = Math.max(typicalGap * 1.65, 22);
+
+  const out = [];
+  let buf = [];
+  const flush = () => {
+    if (!buf.length) return;
+    const text = buf.map((b) => b.word).join(' ').replace(/\\s+/g, ' ').trim();
+    if (text) {
+      const wordStarts = [];
+      let cursor = 0;
+      buf.forEach((b) => {
+        wordStarts.push(cursor);
+        cursor += b.word.length + 1;
+      });
+      out.push({
+        index: startIndex + out.length,
+        pageNumber,
+        text,
+        words: buf,
+        wordStarts,
+        lineRects: mergeLineRects(buf),
+      });
+    }
+    buf = [];
+  };
+
+  for (let i = 0; i < rawWords.length; i += 1) {
+    const cur = rawWords[i];
+    if (i > 0) {
+      const prev = rawWords[i - 1];
+      const dy = Math.abs(cur.baselineY - prev.baselineY);
+      const heightShift = Math.abs(cur.fontH - prev.fontH) > Math.max(3, prev.fontH * 0.26);
+      const jumpedColumnUp = prev.baselineY - cur.baselineY > 40;
+      if (dy > breakGap || heightShift || jumpedColumnUp) flush();
+    }
+    if (
+      buf.length > 0 &&
+      /[A-Za-z]-$/.test(buf[buf.length - 1].word) &&
+      /^[a-z]/.test(cur.word) &&
+      i > 0 &&
+      Math.abs(cur.baselineY - rawWords[i - 1].baselineY) > 4
+    ) {
+      buf[buf.length - 1].word = buf[buf.length - 1].word.slice(0, -1) + cur.word;
+    } else {
+      buf.push({ word: cur.word, rect: cur.rect });
+    }
+    if (isSentenceEnd(cur.word)) flush();
+  }
+  flush();
+  return out;
+}
+
+function hitTestSentence(pageSentences, nx, ny) {
+  for (const s of pageSentences) {
+    for (const r of s.lineRects) {
+      if (nx >= r.x - 0.01 && nx <= r.x + r.w + 0.01 && ny >= r.y - 0.008 && ny <= r.y + r.h + 0.008) {
+        return s;
+      }
+    }
+  }
+  let best = null;
+  let bestDist = 0.032;
+  for (const s of pageSentences) {
+    for (const r of s.lineRects) {
+      const dist = Math.abs(ny - (r.y + r.h / 2));
+      if (dist < bestDist && nx >= r.x - 0.06 && nx <= r.x + r.w + 0.06) {
+        bestDist = dist;
+        best = s;
+      }
+    }
+  }
+  return best;
 }
 
 function rankVoices() {
@@ -484,20 +620,21 @@ function populateVoices() {
 
 function syncUI() {
   rateLabel.textContent = formatRate(config.rate);
+  zoomLabel.textContent = Math.round(zoom * 100) + '%';
   progressLabel.textContent = sentences.length ? (currentIndex + 1) + '/' + sentences.length : '0/0';
   playBtn.textContent = state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Read aloud';
   playBtn.disabled = sentences.length === 0;
   prevBtn.disabled = sentences.length === 0 || currentIndex <= 0;
   nextBtn.disabled = sentences.length === 0 || currentIndex >= sentences.length - 1;
   stopBtn.disabled = state === 'idle' && currentIndex === 0;
+  const activeSent = sentences[currentIndex];
+  if (activeSent && pageJump.options.length) {
+    pageJump.value = String(activeSent.pageNumber);
+  }
 }
 
 function sendMesmCmd(cmd, extra = {}) {
-  chrome.runtime.sendMessage({
-    type: 'CADENCE_MESM_CMD',
-    cmd,
-    ...extra,
-  }).catch(() => {});
+  chrome.runtime.sendMessage({ type: 'CADENCE_MESM_CMD', cmd, ...extra }).catch(() => {});
 }
 
 function stopWordTimers() {
@@ -526,9 +663,9 @@ function normalizeForSpeech(text) {
 function buildWordWeightStops(words) {
   if (!words || !words.length) return [];
   const weights = words.map((w) => {
-    let wt = Math.max(1.5, w.length * 0.85 + 1.2);
-    if (/[,;:]$/.test(w)) wt += 2.2;
-    if (/[.!?]["'”’)]*$/.test(w)) wt += 3.0;
+    let wt = Math.max(1.5, w.word.length * 0.85 + 1.2);
+    if (/[,;:]$/.test(w.word)) wt += 2.2;
+    if (/[.!?]["'”’)]*$/.test(w.word)) wt += 3.0;
     return wt;
   });
   const total = weights.reduce((a, b) => a + b, 0) || 1;
@@ -547,149 +684,68 @@ function findWordIndexAtProgress(stops, progress) {
   return stops.length - 1;
 }
 
-function splitSentences(text) {
-  const cleaned = text.replace(/\\s+/g, ' ').trim();
-  if (!cleaned) return [];
-  const re = /[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g;
-  const out = [];
-  let m;
-  while ((m = re.exec(cleaned)) !== null) {
-    const t = m[0].trim();
-    if (t) out.push(t);
-  }
-  return out;
-}
-
-function appendWrappedText(target, next) {
-  const cleanNext = next.trim();
-  if (!cleanNext) return target;
-  if (!target) return cleanNext;
-  if (/[A-Za-z]-$/.test(target) && /^[a-z]/.test(cleanNext)) {
-    return target.slice(0, -1) + cleanNext;
-  }
-  return target + ' ' + cleanNext;
-}
-
-function reconstructParagraphs(items) {
-  const lines = [];
-  let currentLine = '';
-  let currentY = null;
-  let currentHeight = 12;
-
-  const flushLine = () => {
-    const trimmed = currentLine.replace(/\\s+/g, ' ').trim();
-    if (trimmed) lines.push({ text: trimmed, y: currentY ?? 0, height: currentHeight });
-    currentLine = '';
-  };
-
-  for (const item of items) {
-    const raw = typeof item.str === 'string' ? item.str : '';
-    const y = Array.isArray(item.transform) ? Number(item.transform[5]) : currentY ?? 0;
-    const h =
-      typeof item.height === 'number' && item.height > 0
-        ? item.height
-        : Array.isArray(item.transform)
-          ? Math.abs(Number(item.transform[3])) || Math.abs(Number(item.transform[0])) || 12
-          : 12;
-
-    if (currentY !== null && Math.abs(y - currentY) > Math.max(4, Math.min(h, currentHeight) * 0.45)) {
-      flushLine();
-      currentY = y;
-      currentHeight = h;
-    } else if (currentY === null) {
-      currentY = y;
-      currentHeight = h;
-    }
-
-    if (raw) {
-      if (currentLine && !/\\s$/.test(currentLine) && !/^\\s/.test(raw) && !/^[,.;:!?\\)\\]]/.test(raw)) {
-        currentLine += raw.length <= 2 ? raw : ' ' + raw;
-      } else {
-        currentLine += raw;
-      }
-    }
-    if (item.hasEOL) {
-      flushLine();
-      currentY = null;
-    }
-  }
-  flushLine();
-  if (!lines.length) return [];
-
-  const gaps = [];
-  for (let i = 1; i < lines.length; i += 1) {
-    const diff = Math.abs(lines[i - 1].y - lines[i].y);
-    if (diff > 2 && diff < 60) gaps.push(diff);
-  }
-  gaps.sort((a, b) => a - b);
-  const typicalGap = gaps.length ? gaps[Math.floor((gaps.length - 1) * 0.25)] : 15;
-  const threshold = Math.max(typicalGap * 1.4, 18);
-
-  const paragraphs = [];
-  let buf = lines[0].text;
-  for (let i = 1; i < lines.length; i += 1) {
-    const prev = lines[i - 1];
-    const curr = lines[i];
-    const gap = Math.abs(prev.y - curr.y);
-    const heightShift = Math.abs(prev.height - curr.height) > Math.max(2.5, typicalGap * 0.2);
-    const startsBullet = /^[•\\-–—*]\\s+/.test(curr.text) || /^\\d{1,2}[.)]\\s+/.test(curr.text);
-    const looksLikeHeading =
-      prev.text.length < 75 &&
-      !/[.!?,;:]$/.test(prev.text) &&
-      (heightShift || gap > typicalGap * 1.2);
-
-    if (gap > threshold || startsBullet || heightShift || looksLikeHeading) {
-      if (buf.trim()) paragraphs.push(buf.trim());
-      buf = curr.text;
-    } else {
-      buf = appendWrappedText(buf, curr.text);
-    }
-  }
-  if (buf.trim()) paragraphs.push(buf.trim());
-  return paragraphs.filter(Boolean);
-}
-
-let activeSentEl = null;
-let activeWordEl = null;
-
 function clearHighlight() {
-  if (activeSentEl) {
-    activeSentEl.className = 'sent';
-    activeSentEl = null;
-  }
-  if (activeWordEl) {
-    activeWordEl.className = 'word';
-    activeWordEl = null;
+  if (lastHighlightedPage != null) {
+    const entry = pageEls.get(lastHighlightedPage);
+    if (entry) entry.hlLayer.innerHTML = '';
+    lastHighlightedPage = null;
   }
 }
 
 function applyHighlight(idx, wordIdx, shouldScroll) {
   clearHighlight();
-  const el = sentenceEls[idx];
-  if (!el) return;
+  const sent = sentences[idx];
+  if (!sent) return;
+  const entry = pageEls.get(sent.pageNumber);
+  if (!entry) return;
+
+  renderPageCanvas(sent.pageNumber);
+
+  const palette = COLOR_STYLES[config.highlightColor] || COLOR_STYLES.amber;
   const mode = config.highlightMode || 'sentence-and-word';
-  const color = config.highlightColor || 'amber';
+  const showSentence = mode === 'sentence-and-word' || mode === 'sentence' || mode === 'underline';
+  const showWord = mode === 'sentence-and-word' || mode === 'word';
 
-  if (mode === 'sentence-and-word' || mode === 'sentence') {
-    el.classList.add('active-' + color);
-  } else if (mode === 'underline') {
-    el.classList.add('underline-' + color);
+  let anchor = null;
+  if (showSentence) {
+    sent.lineRects.forEach((r, i) => {
+      const div = document.createElement('div');
+      div.style.left = (r.x * 100) + '%';
+      div.style.top = (r.y * 100) + '%';
+      div.style.width = (r.w * 100) + '%';
+      div.style.height = (r.h * 100) + '%';
+      if (mode === 'underline') {
+        div.className = 'pdf-ul-rect';
+        div.style.borderBottomColor = palette.underline;
+      } else {
+        div.className = 'pdf-hl-rect';
+        div.style.backgroundColor = palette.sentenceBg;
+      }
+      entry.hlLayer.appendChild(div);
+      if (i === 0) anchor = div;
+    });
   }
-  activeSentEl = el;
 
-  if ((mode === 'sentence-and-word' || mode === 'word') && wordIdx >= 0) {
-    const wEl = el.querySelector('[data-w="' + wordIdx + '"]');
-    if (wEl) {
-      wEl.classList.add('active-' + color);
-      activeWordEl = wEl;
-    }
+  if (showWord && wordIdx >= 0 && sent.words[wordIdx]) {
+    const wr = sent.words[wordIdx].rect;
+    const div = document.createElement('div');
+    div.className = 'pdf-hl-rect';
+    div.style.left = (Math.max(0, wr.x - 0.0015) * 100) + '%';
+    div.style.top = (Math.max(0, wr.y - 0.001) * 100) + '%';
+    div.style.width = (Math.min(1, wr.w + 0.003) * 100) + '%';
+    div.style.height = (Math.min(1, wr.h + 0.002) * 100) + '%';
+    div.style.backgroundColor = palette.wordBg;
+    entry.hlLayer.appendChild(div);
+    if (!anchor) anchor = div;
   }
 
-  if (shouldScroll && config.autoScroll !== false) {
-    const rect = el.getBoundingClientRect();
+  lastHighlightedPage = sent.pageNumber;
+
+  if (shouldScroll && config.autoScroll !== false && anchor) {
+    const rect = anchor.getBoundingClientRect();
     const vh = window.innerHeight || document.documentElement.clientHeight;
-    if (rect.top < 90 || rect.bottom > vh - 70) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (rect.top < 84 || rect.bottom > vh - 60) {
+      anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }
 }
@@ -824,89 +880,194 @@ function stopPlayback() {
   syncUI();
 }
 
-function renderDocument(title, pageCount, pages) {
-  stopPlayback();
-  sentences = [];
-  sentenceEls = [];
-  pagesRoot.innerHTML = '';
-  pageJump.innerHTML = '';
+function computeFitScale() {
+  const first = pageLayouts[0];
+  if (!first) return 1.15;
+  const avail = Math.min(window.innerWidth - 48, 920);
+  return Math.max(0.7, Math.min(1.65, avail / first.width));
+}
 
-  let wordTotal = 0;
+function getEffectiveScale() {
+  return fitScale * zoom;
+}
+
+async function renderPageCanvas(pageNumber) {
+  if (!pdfDoc) return;
+  const entry = pageEls.get(pageNumber);
+  if (!entry) return;
+  const scale = getEffectiveScale();
+  if (Math.abs((pageRenderedScale.get(pageNumber) || 0) - scale) < 0.01) return;
+
+  const prevTask = pageRenderTasks.get(pageNumber);
+  if (prevTask) {
+    try { prevTask.cancel(); } catch {}
+  }
+
+  const page = await pdfDoc.getPage(pageNumber);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const viewport = page.getViewport({ scale });
+  entry.canvas.width = Math.floor(viewport.width * dpr);
+  entry.canvas.height = Math.floor(viewport.height * dpr);
+  entry.canvas.style.width = viewport.width + 'px';
+  entry.canvas.style.height = viewport.height + 'px';
+
+  const task = page.render({
+    canvas: entry.canvas,
+    viewport,
+    transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+  });
+  pageRenderTasks.set(pageNumber, task);
+  pageRenderedScale.set(pageNumber, scale);
+  try {
+    await task.promise;
+  } catch {
+    pageRenderedScale.delete(pageNumber);
+  }
+}
+
+function resizeAllPages() {
+  const scale = getEffectiveScale();
+  pageLayouts.forEach((layout) => {
+    const entry = pageEls.get(layout.pageNumber);
+    if (!entry) return;
+    entry.wrap.style.width = Math.round(layout.width * scale) + 'px';
+    entry.wrap.style.height = Math.round(layout.height * scale) + 'px';
+  });
+  pageRenderedScale.clear();
+  for (let p = 1; p <= Math.min(2, pageLayouts.length); p += 1) {
+    void renderPageCanvas(p);
+  }
+  const active = sentences[currentIndex];
+  if (active) void renderPageCanvas(active.pageNumber);
+}
+
+function buildViewer() {
+  if (observer) observer.disconnect();
+  pdfViewer.innerHTML = '';
+  pageEls.clear();
+  pageJump.innerHTML = '';
+  pageRenderedScale.clear();
+
+  fitScale = computeFitScale();
+  const scale = getEffectiveScale();
   const frag = document.createDocumentFragment();
 
-  pages.forEach((pg) => {
-    const pageEl = document.createElement('section');
-    pageEl.className = 'page-block';
-    pageEl.id = 'pdf-page-' + pg.pageNumber;
-
-    const label = document.createElement('div');
-    label.className = 'page-label';
-    label.textContent = 'Page ' + pg.pageNumber + ' of ' + pageCount;
-    pageEl.appendChild(label);
-
+  pageLayouts.forEach((layout) => {
     const opt = document.createElement('option');
-    opt.value = String(pg.pageNumber);
-    opt.textContent = 'Page ' + pg.pageNumber;
+    opt.value = String(layout.pageNumber);
+    opt.textContent = 'Page ' + layout.pageNumber;
     pageJump.appendChild(opt);
 
-    pg.paragraphs.forEach((paraText) => {
-      const pEl = document.createElement('p');
-      pEl.className = 'pdf-para';
+    const shell = document.createElement('div');
+    shell.className = 'pdf-page-shell';
+    shell.id = 'pdf-page-' + layout.pageNumber;
 
-      splitSentences(paraText).forEach((sText) => {
-        const idx = sentences.length;
-        const words = sText.split(/\\s+/).filter(Boolean);
-        wordTotal += words.length;
-        const wordStarts = [];
-        let cursor = 0;
-        words.forEach((w) => {
-          const pos = sText.indexOf(w, cursor);
-          wordStarts.push(pos >= 0 ? pos : cursor);
-          cursor = (pos >= 0 ? pos : cursor) + w.length;
+    const wrap = document.createElement('div');
+    wrap.className = 'pdf-page-wrap';
+    wrap.style.width = Math.round(layout.width * scale) + 'px';
+    wrap.style.height = Math.round(layout.height * scale) + 'px';
+
+    const canvas = document.createElement('canvas');
+    const hoverLayer = document.createElement('div');
+    hoverLayer.className = 'pdf-overlay';
+    const hlLayer = document.createElement('div');
+    hlLayer.className = 'pdf-overlay';
+
+    wrap.appendChild(canvas);
+    wrap.appendChild(hoverLayer);
+    wrap.appendChild(hlLayer);
+
+    const pSentences = pageSentencesMap.get(layout.pageNumber) || [];
+    let lastHoverIdx = -1;
+
+    wrap.addEventListener('mousemove', (e) => {
+      const r = wrap.getBoundingClientRect();
+      const hit = hitTestSentence(
+        pSentences,
+        (e.clientX - r.left) / Math.max(1, r.width),
+        (e.clientY - r.top) / Math.max(1, r.height)
+      );
+      const nextIdx = hit ? hit.index : -1;
+      if (nextIdx === lastHoverIdx) return;
+      lastHoverIdx = nextIdx;
+      hoverLayer.innerHTML = '';
+      wrap.classList.toggle('hovering', Boolean(hit));
+      if (hit && hit.index !== currentIndex) {
+        hit.lineRects.forEach((lr) => {
+          const div = document.createElement('div');
+          div.className = 'pdf-hover-rect';
+          div.style.left = (lr.x * 100) + '%';
+          div.style.top = (lr.y * 100) + '%';
+          div.style.width = (lr.w * 100) + '%';
+          div.style.height = (lr.h * 100) + '%';
+          hoverLayer.appendChild(div);
         });
-
-        sentences.push({ text: sText, words, wordStarts, pageNumber: pg.pageNumber });
-
-        const sEl = document.createElement('span');
-        sEl.className = 'sent';
-        words.forEach((w, wIdx) => {
-          const wEl = document.createElement('span');
-          wEl.className = 'word';
-          wEl.dataset.w = String(wIdx);
-          wEl.textContent = w + (wIdx < words.length - 1 ? ' ' : '');
-          sEl.appendChild(wEl);
-        });
-        sEl.addEventListener('click', () => {
-          currentIndex = idx;
-          speakCurrent();
-        });
-        sentenceEls.push(sEl);
-        pEl.appendChild(sEl);
-      });
-
-      pageEl.appendChild(pEl);
+      }
     });
 
-    frag.appendChild(pageEl);
+    wrap.addEventListener('mouseleave', () => {
+      lastHoverIdx = -1;
+      hoverLayer.innerHTML = '';
+      wrap.classList.remove('hovering');
+    });
+
+    wrap.addEventListener('click', (e) => {
+      const r = wrap.getBoundingClientRect();
+      const hit = hitTestSentence(
+        pSentences,
+        (e.clientX - r.left) / Math.max(1, r.width),
+        (e.clientY - r.top) / Math.max(1, r.height)
+      );
+      if (hit) {
+        hoverLayer.innerHTML = '';
+        currentIndex = hit.index;
+        speakCurrent();
+      }
+    });
+
+    const caption = document.createElement('div');
+    caption.className = 'pdf-page-caption';
+    caption.textContent = 'Page ' + layout.pageNumber + ' of ' + pageLayouts.length;
+
+    shell.appendChild(wrap);
+    shell.appendChild(caption);
+    frag.appendChild(shell);
+
+    pageEls.set(layout.pageNumber, { shell, wrap, canvas, hoverLayer, hlLayer });
   });
 
-  pagesRoot.appendChild(frag);
-  docTitle.textContent = title;
-  docMeta.textContent =
-    (pageCount === 1 ? '1 page' : pageCount + ' pages') + ' · ' + wordTotal.toLocaleString() + ' words';
-  pageJump.classList.toggle('hidden', pages.length <= 1);
-  emptyState.classList.add('hidden');
-  loadingState.classList.add('hidden');
-  readerEl.classList.remove('hidden');
-  syncUI();
+  pdfViewer.appendChild(frag);
+
+  observer = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          const num = Number(entry.target.id.replace('pdf-page-', ''));
+          if (num) void renderPageCanvas(num);
+        }
+      });
+    },
+    { rootMargin: '700px 0px' }
+  );
+
+  pageEls.forEach((entry) => observer.observe(entry.shell));
+  for (let p = 1; p <= Math.min(2, pageLayouts.length); p += 1) {
+    void renderPageCanvas(p);
+  }
 }
 
 async function loadPdfData(buffer, fallbackName) {
   showBanner('');
+  stopPlayback();
   emptyState.classList.add('hidden');
-  readerEl.classList.add('hidden');
+  pdfViewer.classList.add('hidden');
   loadingState.classList.remove('hidden');
-  loadingDetail.textContent = 'Opening PDF…';
+  loadingDetail.textContent = 'Loading PDF pages…';
+
+  if (pdfDoc) {
+    await pdfDoc.destroy().catch(() => {});
+    pdfDoc = null;
+  }
 
   let doc;
   try {
@@ -922,56 +1083,140 @@ async function loadPdfData(buffer, fallbackName) {
     return;
   }
 
-  try {
-    const meta = await doc.getMetadata().catch(() => ({}));
-    const metaTitle = meta?.info && typeof meta.info.Title === 'string' ? meta.info.Title.trim() : '';
-    const title = metaTitle || fallbackName.replace(/\\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'PDF Document';
+  pdfDoc = doc;
+  const meta = await doc.getMetadata().catch(() => ({}));
+  const metaTitle = meta?.info && typeof meta.info.Title === 'string' ? meta.info.Title.trim() : '';
+  const title = metaTitle || fallbackName.replace(/\\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'PDF Document';
 
-    const pages = [];
-    for (let p = 1; p <= doc.numPages; p += 1) {
-      loadingDetail.textContent = 'Reading page ' + p + ' of ' + doc.numPages + '…';
-      const page = await doc.getPage(p);
-      const content = await page.getTextContent();
-      const paragraphs = reconstructParagraphs(content.items || []);
-      if (paragraphs.length) pages.push({ pageNumber: p, paragraphs });
-    }
+  pageLayouts = [];
+  pageSentencesMap = new Map();
+  sentences = [];
 
-    if (!pages.length) {
-      loadingState.classList.add('hidden');
-      emptyState.classList.remove('hidden');
-      showBanner('No selectable text found in this PDF. It may be a scanned image PDF without embedded text.');
-      return;
-    }
+  for (let p = 1; p <= doc.numPages; p += 1) {
+    loadingDetail.textContent = 'Indexing page ' + p + ' of ' + doc.numPages + '…';
+    const page = await doc.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    pageLayouts.push({ pageNumber: p, width: vp.width, height: vp.height });
 
-    renderDocument(title, doc.numPages, pages);
-  } finally {
-    await doc.destroy().catch(() => {});
+    const content = await page.getTextContent();
+    const pSentences = buildPageSentences(
+      content.items || [],
+      p,
+      vp.width,
+      vp.height,
+      vp.transform,
+      sentences.length
+    );
+    pageSentencesMap.set(p, pSentences);
+    sentences.push(...pSentences);
   }
+
+  docTitleBar.textContent = title;
+  zoomOutBtn.classList.remove('hidden');
+  zoomLabel.classList.remove('hidden');
+  zoomInBtn.classList.remove('hidden');
+  pageJump.classList.toggle('hidden', pageLayouts.length <= 1);
+  loadingState.classList.add('hidden');
+  pdfViewer.classList.remove('hidden');
+
+  buildViewer();
+  syncUI();
+
+  if (!sentences.length) {
+    showBanner('This PDF renders fine, but no selectable text was found inside it (it may be a scanned image PDF).');
+  }
+}
+
+function isAllowedFileAccess() {
+  return new Promise((resolve) => {
+    if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === 'function') {
+      chrome.extension.isAllowedFileSchemeAccess((allowed) => resolve(Boolean(allowed)));
+    } else {
+      resolve(true);
+    }
+  });
+}
+
+function readLocalFileXhr(url) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.responseType = 'arraybuffer';
+    xhr.onload = () => {
+      const ok = xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300);
+      if (ok && xhr.response && xhr.response.byteLength > 0) {
+        resolve(xhr.response);
+      } else {
+        reject(new Error('XHR status ' + xhr.status + ' (' + (xhr.response?.byteLength || 0) + ' bytes)'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Browser refused local file read (status ' + xhr.status + ')'));
+    xhr.send();
+  });
 }
 
 async function loadPdfFromUrl(url) {
   showBanner('');
   emptyState.classList.add('hidden');
   loadingState.classList.remove('hidden');
-  loadingDetail.textContent = 'Downloading PDF from tab…';
+  loadingDetail.textContent = 'Opening PDF from tab…';
+
+  const cleanUrl = String(url || '').split('#')[0];
+  const isFileUrl = /^file:/i.test(cleanUrl);
+  const parts = cleanUrl.split('?')[0].split('/');
+  const name = decodeURIComponent(parts[parts.length - 1] || 'document.pdf');
+
   try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const buffer = await res.arrayBuffer();
-    const parts = url.split('?')[0].split('/');
-    const name = decodeURIComponent(parts[parts.length - 1] || 'document.pdf');
+    let buffer;
+    if (isFileUrl) {
+      const allowed = await isAllowedFileAccess();
+      if (!allowed) {
+        throw new Error('FILE_ACCESS_DISABLED');
+      }
+      try {
+        buffer = await readLocalFileXhr(cleanUrl);
+      } catch (xhrErr) {
+        try {
+          const res = await fetch(cleanUrl);
+          if (!res.ok && res.status !== 0) {
+            throw new Error('fetch status ' + res.status);
+          }
+          const buf = await res.arrayBuffer();
+          if (!buf || !buf.byteLength) {
+            throw new Error('empty file buffer');
+          }
+          buffer = buf;
+        } catch (fetchErr) {
+          const xMsg = xhrErr instanceof Error ? xhrErr.message : String(xhrErr);
+          const fMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+          throw new Error(xMsg + ' / ' + fMsg);
+        }
+      }
+    } else {
+      const res = await fetch(cleanUrl);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      buffer = await res.arrayBuffer();
+    }
     await loadPdfData(buffer, name);
-  } catch {
+  } catch (err) {
     loadingState.classList.add('hidden');
     emptyState.classList.remove('hidden');
-    const isFileUrl = /^file:/i.test(url);
-    showBanner(
-      isFileUrl
-        ? 'Chrome blocked automatic access to this local file. Drop the PDF here or click "Choose PDF file" (or enable "Allow access to file URLs" in chrome://extensions).'
-        : 'This website blocked direct PDF access. Download the PDF or drag and drop it here to read aloud offline.'
-    );
+    const detail = err instanceof Error ? err.message : String(err || 'Unknown error');
+    if (isFileUrl && detail === 'FILE_ACCESS_DISABLED') {
+      showBanner(
+        'Please turn ON "Allow access to file URLs" for Cadence in chrome://extensions, then reload the extension (or drop the PDF here).'
+      );
+    } else if (isFileUrl) {
+      showBanner(
+        'Could not automatically open this local PDF (' + detail + '). Drop it here or click "Choose PDF file" to read it right away.'
+      );
+    } else {
+      showBanner(
+        'This website blocked direct PDF access (' + detail + '). Drop the downloaded PDF here to view and read it aloud directly.'
+      );
+    }
     if (emptyDesc) {
-      emptyDesc.textContent = 'Drop the PDF anywhere on this page or pick it from your computer to read aloud with mesm-tts.';
+      emptyDesc.textContent = 'Drop the PDF anywhere on this page or pick it from your computer to view and read aloud with mesm-tts.';
     }
   }
 }
@@ -990,6 +1235,8 @@ chrome.runtime.onMessage.addListener((msg) => {
     } else if (msg.event === 'error' && sentences[currentIndex]) {
       speakBrowser(sentences[currentIndex], msg.token);
     }
+  } else if (msg?.type === 'CADENCE_PDF_TOGGLE') {
+    togglePlayPause();
   } else if (msg?.type === 'CADENCE_SETTINGS_UPDATED') {
     config = { ...config, ...msg.settings };
     populateVoices();
@@ -1021,6 +1268,16 @@ fasterBtn.addEventListener('click', () => {
   chrome.storage.sync.set({ rate: config.rate });
   syncUI();
   if (state === 'playing') speakCurrent();
+});
+zoomOutBtn.addEventListener('click', () => {
+  zoom = Math.max(0.6, Number((zoom - 0.15).toFixed(2)));
+  syncUI();
+  resizeAllPages();
+});
+zoomInBtn.addEventListener('click', () => {
+  zoom = Math.min(2.0, Number((zoom + 0.15).toFixed(2)));
+  syncUI();
+  resizeAllPages();
 });
 engineSelect.addEventListener('change', (e) => {
   config.engineMode = e.target.value;
@@ -1068,6 +1325,12 @@ dropZone.addEventListener('drop', async (e) => {
   if (!file) return;
   const buf = await file.arrayBuffer();
   await loadPdfData(buf, file.name);
+});
+
+window.addEventListener('resize', () => {
+  if (!pageLayouts.length) return;
+  fitScale = computeFitScale();
+  resizeAllPages();
 });
 
 window.addEventListener('keydown', (e) => {

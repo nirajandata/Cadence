@@ -31,20 +31,19 @@ import {
   estimateReadingSeconds,
   formatDuration,
 } from '../utils/speechUtils';
-import { extractTextFromPdfFile } from '../utils/pdfExtractor';
+import { loadPdfDocument, type LoadedPdfDocument } from '../utils/pdfDocument';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface ReaderViewProps {
   documents: SampleDocument[];
   activeDocId: string;
   customTitle: string;
   customText: string;
-  customMeta: { author: string; category: string } | null;
+  loadedPdf: LoadedPdfDocument | null;
   onSelectDoc: (id: string) => void;
-  onCustomChange: (
-    title: string,
-    text: string,
-    meta?: { author: string; category: string } | null
-  ) => void;
+  onCustomChange: (title: string, text: string) => void;
+  onLoadPdf: (doc: LoadedPdfDocument) => void;
+  onClosePdf: () => void;
   onNotify: (message: string) => void;
   settings: ReaderSettings;
   onUpdateSettings: (partial: Partial<ReaderSettings>, restartSpeech?: boolean) => void;
@@ -75,9 +74,11 @@ export function ReaderView({
   activeDocId,
   customTitle,
   customText,
-  customMeta,
+  loadedPdf,
   onSelectDoc,
   onCustomChange,
+  onLoadPdf,
+  onClosePdf,
   onNotify,
   settings,
   onUpdateSettings,
@@ -105,19 +106,30 @@ export function ReaderView({
   const activeSentenceRef = useRef<HTMLSpanElement | null>(null);
 
   const isCustomActive = activeDocId === 'custom';
+  const isPdfActive = activeDocId === 'pdf' && Boolean(loadedPdf);
   const activeDoc = useMemo(() => {
+    if (isPdfActive && loadedPdf) {
+      return {
+        id: 'pdf',
+        title: loadedPdf.title,
+        author: 'PDF document',
+        category: loadedPdf.pageCount === 1 ? '1 page' : `${loadedPdf.pageCount} pages`,
+        sourceLabel: 'PDF viewer',
+        body: loadedPdf.sentences.map((s) => s.text).join(' '),
+      };
+    }
     if (isCustomActive) {
       return {
         id: 'custom',
         title: customTitle.trim() || 'Custom Passage',
-        author: customMeta?.author || 'Your text',
-        category: customMeta?.category || 'Custom',
-        sourceLabel: customMeta ? 'PDF import' : 'Local paste',
+        author: 'Your text',
+        category: 'Custom',
+        sourceLabel: 'Local paste',
         body: customText,
       };
     }
     return documents.find((d) => d.id === activeDocId) || documents[0];
-  }, [activeDocId, customMeta, customText, customTitle, documents, isCustomActive]);
+  }, [activeDocId, customText, customTitle, documents, isCustomActive, isPdfActive, loadedPdf]);
 
   const totalWords = useMemo(() => countWords(activeDoc.body), [activeDoc.body]);
   const totalSeconds = useMemo(
@@ -162,22 +174,18 @@ export function ReaderView({
 
     if (isPdf) {
       setIsParsingPdf(true);
-      setPdfStatus('Reading PDF…');
+      setPdfStatus('Opening PDF…');
       try {
-        const result = await extractTextFromPdfFile(file, (page, total) => {
-          setPdfStatus(`Reading page ${page} of ${total}…`);
+        const result = await loadPdfDocument(file, (page, total) => {
+          setPdfStatus(`Indexing page ${page} of ${total}…`);
         });
         const pageLabel = result.pageCount === 1 ? '1 page' : `${result.pageCount} pages`;
-        onCustomChange(result.title, result.text, {
-          author: 'PDF document',
-          category: pageLabel,
-        });
-        onSelectDoc('custom');
+        onLoadPdf(result);
         setIsEditingCustom(false);
-        onNotify(`Loaded PDF (${pageLabel})`);
+        onNotify(`Opened PDF (${pageLabel})`);
       } catch (err) {
         setPdfError(
-          err instanceof Error ? err.message : 'Could not read text from this PDF file.'
+          err instanceof Error ? err.message : 'Could not open this PDF file.'
         );
       } finally {
         setIsParsingPdf(false);
@@ -190,7 +198,7 @@ export function ReaderView({
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
       if (content.trim()) {
-        onCustomChange(file.name.replace(/\.(txt|md)$/i, ''), content.trim(), null);
+        onCustomChange(file.name.replace(/\.(txt|md)$/i, ''), content.trim());
         onSelectDoc('custom');
         setIsEditingCustom(false);
       }
@@ -703,6 +711,34 @@ export function ReaderView({
                 );
               })}
 
+              {loadedPdf && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectDoc('pdf');
+                    setIsEditingCustom(false);
+                  }}
+                  className={`w-full text-left py-3 px-2.5 -mx-2.5 rounded-lg transition-colors cursor-pointer ${
+                    isPdfActive
+                      ? 'bg-blue-50/90 dark:bg-blue-950/50'
+                      : 'hover:bg-slate-100/80 dark:hover:bg-slate-900/70'
+                  }`}
+                >
+                  <div
+                    className={`text-sm font-medium leading-snug truncate ${
+                      isPdfActive
+                        ? 'text-blue-700 dark:text-blue-300'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {loadedPdf.title}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    PDF viewer · {loadedPdf.pageCount === 1 ? '1 page' : `${loadedPdf.pageCount} pages`}
+                  </div>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -790,13 +826,27 @@ export function ReaderView({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`bg-white dark:bg-slate-900 border rounded-xl px-6 sm:px-12 py-10 transition-colors ${
+          className={`bg-white dark:bg-slate-900 border rounded-xl transition-colors ${
+            isPdfActive ? 'px-4 sm:px-6 py-5 bg-slate-100/70 dark:bg-slate-950/60' : 'px-6 sm:px-12 py-10'
+          } ${
             isDraggingFile
               ? 'border-blue-500 ring-2 ring-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20'
               : 'border-slate-200 dark:border-slate-800'
           }`}
         >
-          {isCustomActive && isEditingCustom ? (
+          {isPdfActive && loadedPdf ? (
+            <PdfCanvasViewer
+              doc={loadedPdf}
+              status={status}
+              currentSentenceIndex={currentSentenceIndex}
+              currentWordIndex={currentWordIndex}
+              highlightMode={settings.highlightMode}
+              highlightColor={settings.highlightColor}
+              autoScroll={settings.autoScroll}
+              onPlayFromSentence={onPlayFromSentence}
+              onClose={onClosePdf}
+            />
+          ) : isCustomActive && isEditingCustom ? (
             <div className="max-w-[68ch] space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-white">

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check } from 'lucide-react';
 import type { AppTab, ReaderSettings } from './types';
+import type { LoadedPdfDocument } from './utils/pdfDocument';
 import { SAMPLE_DOCUMENTS } from './data/samples';
 import { useSpeechEngine } from './hooks/useSpeechEngine';
 import { downloadExtensionZip } from './utils/extensionGenerator';
@@ -92,7 +93,7 @@ export default function App() {
   const [customText, setCustomText] = useState<string>(
     'Paste any article, email, newsletter, or study notes here to hear it read aloud with mesm-tts and live word highlighting.'
   );
-  const [customMeta, setCustomMeta] = useState<{ author: string; category: string } | null>(null);
+  const [loadedPdf, setLoadedPdf] = useState<LoadedPdfDocument | null>(null);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -109,12 +110,15 @@ export default function App() {
   }, [settings]);
 
   const activeText = useMemo(() => {
+    if (activeDocId === 'pdf' && loadedPdf) {
+      return loadedPdf.sentences.map((s) => s.text).join(' ');
+    }
     if (activeDocId === 'custom') return customText;
     return (
       SAMPLE_DOCUMENTS.find((d) => d.id === activeDocId)?.body ||
       SAMPLE_DOCUMENTS[0].body
     );
-  }, [activeDocId, customText]);
+  }, [activeDocId, customText, loadedPdf]);
 
   const handleAutoSelectVoice = useCallback((voiceURI: string) => {
     setSettings((prev) => (prev.voiceURI ? prev : { ...prev, voiceURI }));
@@ -122,9 +126,27 @@ export default function App() {
 
   const engine = useSpeechEngine({
     text: activeText,
+    overrideSentences:
+      activeDocId === 'pdf' && loadedPdf ? loadedPdf.sentenceSpans : undefined,
     settings,
     onVoiceAutoSelect: handleAutoSelectVoice,
   });
+
+  const handleLoadPdf = useCallback((nextPdf: LoadedPdfDocument) => {
+    setLoadedPdf((prev) => {
+      if (prev) void prev.destroy();
+      return nextPdf;
+    });
+    setActiveDocId('pdf');
+  }, []);
+
+  const handleClosePdf = useCallback(() => {
+    setLoadedPdf((prev) => {
+      if (prev) void prev.destroy();
+      return null;
+    });
+    setActiveDocId(SAMPLE_DOCUMENTS[0].id);
+  }, []);
 
   const handleUpdateSettings = useCallback(
     (partial: Partial<ReaderSettings>, restartSpeech = false) => {
@@ -229,13 +251,14 @@ export default function App() {
             activeDocId={activeDocId}
             customTitle={customTitle}
             customText={customText}
-            customMeta={customMeta}
+            loadedPdf={loadedPdf}
             onSelectDoc={setActiveDocId}
-            onCustomChange={(title, text, meta) => {
+            onCustomChange={(title, text) => {
               setCustomTitle(title);
               setCustomText(text);
-              setCustomMeta(meta ?? null);
             }}
+            onLoadPdf={handleLoadPdf}
+            onClosePdf={handleClosePdf}
             onNotify={showToast}
             settings={settings}
             onUpdateSettings={handleUpdateSettings}

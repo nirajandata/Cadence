@@ -12,6 +12,7 @@ export type PlaybackStatus = 'idle' | 'playing' | 'paused';
 
 interface UseSpeechEngineOptions {
   text: string;
+  overrideSentences?: SentenceSpan[];
   settings: ReaderSettings;
   onVoiceAutoSelect?: (voiceURI: string) => void;
 }
@@ -43,6 +44,7 @@ function findWordIndexAtProgress(stops: number[], progress: number): number {
 
 export function useSpeechEngine({
   text,
+  overrideSentences,
   settings,
   onVoiceAutoSelect,
 }: UseSpeechEngineOptions) {
@@ -59,7 +61,10 @@ export function useSpeechEngine({
   const [previewingVoiceURI, setPreviewingVoiceURI] = useState<string | null>(null);
   const [isSynthesizing, setIsSynthesizing] = useState<boolean>(false);
 
-  const sentences: SentenceSpan[] = useMemo(() => splitIntoSentences(text), [text]);
+  const sentences: SentenceSpan[] = useMemo(
+    () => overrideSentences ?? splitIntoSentences(text),
+    [overrideSentences, text]
+  );
 
   const statusRef = useRef<PlaybackStatus>('idle');
   const sentenceIndexRef = useRef<number>(0);
