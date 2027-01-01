@@ -4,6 +4,7 @@ import type { HighlightColor, HighlightMode, MesmModelId, ReaderSettings, VoiceI
 import { MESM_VOICES } from '../types';
 import { buildExtensionFiles } from '../utils/extensionGenerator';
 import { HIGHLIGHT_THEMES } from '../utils/speechUtils';
+import { CadenceLogo } from './CadenceLogo';
 
 interface ExtensionViewProps {
   settings: ReaderSettings;
@@ -81,10 +82,13 @@ export function ExtensionView({
           </div>
 
           <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-3.5">
-            <div className="flex items-baseline justify-between">
-              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                Cadence
-              </span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CadenceLogo className="w-6 h-6 shrink-0" />
+                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                  Cadence
+                </span>
+              </div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 mesm-tts · Offline
               </span>

@@ -4,13 +4,14 @@ export function buildPdfReaderAssets(defaultConfig: Record<string, unknown>) {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="icons/icon48.png" />
     <title>Cadence — PDF Reader</title>
     <link rel="stylesheet" href="pdf-reader.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="logo" aria-hidden="true"></span>
+        <img src="icons/icon48.png" alt="" class="logo" width="24" height="24" />
         <span class="brand-name">Cadence</span>
         <span id="doc-title-bar" class="brand-sub">PDF Reader</span>
       </div>
@@ -124,12 +125,11 @@ body {
   min-width: 0;
 }
 .logo {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
-  background: #2563eb;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+  display: block;
 }
 .brand-name {
   font-weight: 700;

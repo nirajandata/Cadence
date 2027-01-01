@@ -23,7 +23,7 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.5.2',
+      version: '1.5.3',
       description:
         'Offline Read Aloud for webpages and PDFs with bundled mesm-tts WebAssembly (Heart v5.9), click-to-read paragraphs, and live highlighting.',
       permissions: ['activeTab', 'scripting', 'storage', 'contextMenus', 'offscreen'],
@@ -1498,7 +1498,10 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   </head>
   <body>
     <header>
-      <h1>Cadence</h1>
+      <div class="brand">
+        <img src="icons/icon48.png" alt="" class="logo" width="22" height="22" />
+        <h1>Cadence</h1>
+      </div>
       <span class="sub">mesm-tts · Offline</span>
     </header>
 
@@ -1604,9 +1607,20 @@ body {
 }
 header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   margin-bottom: 14px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: block;
 }
 h1 {
   margin: 0;
@@ -2049,6 +2063,27 @@ Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembl
   ];
 }
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
 function generateIconBlob(size: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas');
@@ -2060,46 +2095,75 @@ function generateIconBlob(size: number): Promise<Blob> {
       return;
     }
 
-    const r = Math.round(size * 0.24);
-    ctx.fillStyle = '#2563EB';
-    ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.lineTo(size - r, 0);
-    ctx.quadraticCurveTo(size, 0, size, r);
-    ctx.lineTo(size, size - r);
-    ctx.quadraticCurveTo(size, size, size - r, size);
-    ctx.lineTo(r, size);
-    ctx.quadraticCurveTo(0, size, 0, size - r);
-    ctx.lineTo(0, r);
-    ctx.quadraticCurveTo(0, 0, r, 0);
-    ctx.closePath();
+    const s = size / 128;
+    ctx.save();
+    ctx.scale(s, s);
+
+    // Deep obsidian-navy squircle background
+    drawRoundedRect(ctx, 4, 4, 120, 120, 30);
+    const bgGrad = ctx.createLinearGradient(16, 8, 112, 120);
+    bgGrad.addColorStop(0, '#172038');
+    bgGrad.addColorStop(0.55, '#0C1324');
+    bgGrad.addColorStop(1, '#070B14');
+    ctx.fillStyle = bgGrad;
     ctx.fill();
 
-    ctx.fillStyle = '#FFFFFF';
-    const barW = Math.max(2, Math.round(size * 0.12));
-    const gap = Math.max(2, Math.round(size * 0.1));
-    const totalW = barW * 3 + gap * 2;
-    const startX = Math.round((size - totalW) / 2);
+    // Soft top-left electric sky ambient sheen
+    drawRoundedRect(ctx, 4, 4, 120, 120, 30);
+    const topGlow = ctx.createRadialGradient(41, 23, 0, 41, 23, 84);
+    topGlow.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+    topGlow.addColorStop(1, 'rgba(12, 19, 36, 0)');
+    ctx.fillStyle = topGlow;
+    ctx.fill();
 
-    const heights = [0.34, 0.58, 0.42];
-    heights.forEach((hRatio, idx) => {
-      const h = Math.max(4, Math.round(size * hRatio));
-      const x = startX + idx * (barW + gap);
-      const y = Math.round((size - h) / 2);
-      const br = barW / 2;
-      ctx.beginPath();
-      ctx.moveTo(x + br, y);
-      ctx.lineTo(x + barW - br, y);
-      ctx.quadraticCurveTo(x + barW, y, x + barW, y + br);
-      ctx.lineTo(x + barW, y + h - br);
-      ctx.quadraticCurveTo(x + barW, y + h, x + barW - br, y + h);
-      ctx.lineTo(x + br, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - br);
-      ctx.lineTo(x, y + br);
-      ctx.quadraticCurveTo(x, y, x + br, y);
-      ctx.closePath();
-      ctx.fill();
-    });
+    // Specular inner border rim
+    drawRoundedRect(ctx, 5, 5, 118, 118, 29);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Warm amber reading-pulse halo
+    const dotGlow = ctx.createRadialGradient(67, 64, 0, 67, 64, 24);
+    dotGlow.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+    dotGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = dotGlow;
+    ctx.beginPath();
+    ctx.arc(67, 64, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bold Soundwave-C arc (white -> ice cyan)
+    const cGrad = ctx.createLinearGradient(28, 30, 86, 98);
+    cGrad.addColorStop(0, '#F8FAFC');
+    cGrad.addColorStop(0.65, '#BAE6FD');
+    cGrad.addColorStop(1, '#38BDF8');
+    ctx.strokeStyle = cGrad;
+    ctx.lineWidth = size <= 20 ? 17 : 14.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(61, 64, 30, Math.atan2(21.5, 20), Math.atan2(-21.5, 20), false);
+    ctx.stroke();
+
+    // Outer acoustic wave crest (electric sky -> soft indigo)
+    const waveGrad = ctx.createLinearGradient(88, 40, 100, 88);
+    waveGrad.addColorStop(0, 'rgba(56, 189, 248, 0.92)');
+    waveGrad.addColorStop(1, 'rgba(129, 140, 248, 0.62)');
+    ctx.strokeStyle = waveGrad;
+    ctx.lineWidth = size <= 20 ? 9.5 : 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(66, 64, 34, -0.56, 0.56, false);
+    ctx.stroke();
+
+    // Glowing amber highlight pulse dot
+    const dotGrad = ctx.createLinearGradient(60, 54, 78, 74);
+    dotGrad.addColorStop(0, '#FDE047');
+    dotGrad.addColorStop(1, '#F59E0B');
+    ctx.fillStyle = dotGrad;
+    ctx.beginPath();
+    ctx.arc(67, 64, size <= 20 ? 12 : 10.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
 
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);

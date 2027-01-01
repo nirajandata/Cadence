@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react';
 import type { AppTab } from '../types';
+import { CadenceLogo } from './CadenceLogo';
 
 interface HeaderProps {
   activeTab: AppTab;
@@ -28,9 +29,10 @@ export function Header({
         <button
           type="button"
           onClick={() => onSelectTab('reader')}
-          className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 rounded-sm"
+          className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 rounded-sm"
         >
-          Cadence
+          <CadenceLogo className="w-7 h-7 shrink-0" />
+          <span>Cadence</span>
         </button>
 
         {/* Zone 2: Clean single-line text navigation */}
