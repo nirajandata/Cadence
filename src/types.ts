@@ -1,5 +1,9 @@
 export type AppTab = 'reader' | 'voices' | 'extension' | 'install';
 
+export type SpeechEngineMode = 'tinytts' | 'browser';
+
+export type TinySpeaker = 'FEMALE' | 'MALE';
+
 export type HighlightMode = 'sentence-and-word' | 'sentence' | 'word' | 'underline';
 
 export type HighlightColor = 'amber' | 'blue' | 'mint' | 'lavender';
@@ -21,7 +25,35 @@ export interface VoiceInfo {
   isDefault: boolean;
 }
 
+export interface TinyVoiceInfo {
+  id: TinySpeaker;
+  name: string;
+  accent: string;
+  gender: 'Female' | 'Male';
+  description: string;
+}
+
+export const TINY_VOICES: TinyVoiceInfo[] = [
+  {
+    id: 'FEMALE',
+    name: 'TinyTTS Female',
+    accent: 'American English',
+    gender: 'Female',
+    description: '44.1 kHz lightweight neural voice (1.6M params · CMU dictionary pronunciation)',
+  },
+  {
+    id: 'MALE',
+    name: 'TinyTTS Male',
+    accent: 'American English',
+    gender: 'Male',
+    description: '44.1 kHz lightweight neural voice (1.6M params · crisp CPU synthesis)',
+  },
+];
+
 export interface ReaderSettings {
+  engineMode: SpeechEngineMode;
+  tinySpeaker: TinySpeaker;
+  smoothText: boolean;
   rate: number;
   pitch: number;
   volume: number;

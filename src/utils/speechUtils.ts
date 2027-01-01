@@ -82,45 +82,47 @@ export function cleanVoiceDisplayName(rawName: string): string {
     .trim();
 }
 
+const ROBOTIC_LEGACY_PATTERNS = [
+  /\b(microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|microsoft george desktop|microsoft hazel desktop|microsoft susan desktop|microsoft heera)\b/i,
+  /\b(espeak|festival|flite|pico|compact)\b/i,
+  /\b(zarvox|trinoids|whisper|bubbles|bells|boing|deranged|good news|bad news|hysterical|organ|cellos|pipe organ|albert|fred|jester|superstar|wobble|bahh|ralph|kathy|junior|bruce|vicki|victoria)\b/i,
+];
+
 export function classifyVoice(voice: SpeechSynthesisVoice): VoiceInfo {
   const haystack = `${voice.name} ${voice.voiceURI}`;
   let quality: VoiceQuality = 'standard';
-  let score = 10;
+  let score = 20;
 
-  if (NATURAL_PATTERNS.some((re) => re.test(haystack))) {
+  if (ROBOTIC_LEGACY_PATTERNS.some((re) => re.test(haystack))) {
+    quality = 'standard';
+    score = 2;
+  } else if (NATURAL_PATTERNS.some((re) => re.test(haystack))) {
     quality = 'natural';
-    score = 100;
+    score = 110;
   } else if (ENHANCED_PATTERNS.some((re) => re.test(haystack))) {
     quality = 'enhanced';
-    score = 65;
+    score = 72;
   }
 
-  // Boost Microsoft Online Natural & Google US/UK voices slightly for crisp ranking
-  if (/microsoft/i.test(voice.name) && /natural|online/i.test(voice.name)) {
-    score += 20;
+  // Boost Microsoft Online Natural & Google UK/US voices slightly for crisp ranking
+  if (/microsoft/i.test(voice.name) && /natural|online|multilingual/i.test(voice.name)) {
+    score += 24;
   }
-  if (/google/i.test(voice.name)) {
-    score += 12;
+  if (/google uk english female/i.test(voice.name)) {
+    score += 18;
+  } else if (/google/i.test(voice.name)) {
+    score += 14;
   }
   if (/enhanced|premium/i.test(voice.name)) {
-    score += 15;
+    score += 18;
   }
   if (/en-US|en-GB|en-AU|en-CA/i.test(voice.lang)) {
     score += 8;
   } else if (/^en\b/i.test(voice.lang)) {
     score += 4;
   }
-  if (voice.default) {
-    score += 3;
-  }
-  // Demote clearly novelty voices
-  if (
-    /\b(zarvox|trinoids|whisper|bubbles|bells|boing|deranged|good news|bad news|hysterical|organ|cellos|pipe organ|albert|fred|jester|superstar|wobble|bahh)\b/i.test(
-      voice.name
-    )
-  ) {
-    quality = 'standard';
-    score = 1;
+  if (voice.default && score >= 20) {
+    score += 2;
   }
 
   const qualityLabel =
@@ -243,6 +245,24 @@ export function splitIntoSentences(text: string): SentenceSpan[] {
   });
 
   return results;
+}
+
+export function normalizeForSpeech(text: string): string {
+  return text
+    .replace(/https?:\/\/(?:www\.)?([^/\s]+)[^\s]*/gi, '$1')
+    .replace(/[`*_#]+/g, '')
+    .replace(/\be\.g\.,?\s*/gi, 'for example, ')
+    .replace(/\bi\.e\.,?\s*/gi, 'that is, ')
+    .replace(/\betc\./gi, 'et cetera')
+    .replace(/\bvs\.\s*/gi, 'versus ')
+    .replace(/\bDr\.\s+/g, 'Doctor ')
+    .replace(/\bMr\.\s+/g, 'Mister ')
+    .replace(/\bMrs\.\s+/g, 'Missus ')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/(\d+(?:\.\d+)?)\s*[x×]\b/gi, '$1 times')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export function countWords(text: string): number {

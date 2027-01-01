@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReaderSettings, SentenceSpan, VoiceInfo } from '../types';
-import { findWordIndexAtChar, rankVoices, splitIntoSentences } from '../utils/speechUtils';
+import type { ReaderSettings, SentenceSpan, TinySpeaker, VoiceInfo } from '../types';
+import {
+  findWordIndexAtChar,
+  normalizeForSpeech,
+  rankVoices,
+  splitIntoSentences,
+} from '../utils/speechUtils';
 
 export type PlaybackStatus = 'idle' | 'playing' | 'paused';
 
@@ -15,8 +20,10 @@ export function useSpeechEngine({
   settings,
   onVoiceAutoSelect,
 }: UseSpeechEngineOptions) {
-  const isSupported =
-    typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+  const isBrowserSpeechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    'SpeechSynthesisUtterance' in window;
 
   const [voices, setVoices] = useState<VoiceInfo[]>([]);
   const [status, setStatus] = useState<PlaybackStatus>('idle');
@@ -24,6 +31,7 @@ export function useSpeechEngine({
   const [currentWordIndex, setCurrentWordIndex] = useState<number>(-1);
   const [error, setError] = useState<string | null>(null);
   const [previewingVoiceURI, setPreviewingVoiceURI] = useState<string | null>(null);
+  const [isSynthesizing, setIsSynthesizing] = useState<boolean>(false);
 
   const sentences: SentenceSpan[] = useMemo(() => splitIntoSentences(text), [text]);
 
@@ -36,6 +44,11 @@ export function useSpeechEngine({
   const fallbackTimerRef = useRef<number | null>(null);
   const sentenceDelayTimerRef = useRef<number | null>(null);
   const runTokenRef = useRef<number>(0);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const inflightRef = useRef<Map<string, Promise<string>>>(new Map());
 
   statusRef.current = status;
   sentenceIndexRef.current = currentSentenceIndex;
@@ -54,9 +67,24 @@ export function useSpeechEngine({
     }
   }, []);
 
-  // Load and rank browser voices
+  const stopAudioEls = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.ontimeupdate = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current = null;
+    }
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
+      previewAudioRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    if (!isSupported) return;
+    if (!isBrowserSpeechSupported) return;
 
     const loadVoices = () => {
       const raw = window.speechSynthesis.getVoices();
@@ -75,43 +103,86 @@ export function useSpeechEngine({
 
     loadVoices();
     window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-    // Retry briefly for browsers that populate asynchronously without firing event
     const retry = window.setTimeout(loadVoices, 350);
 
     return () => {
       window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
       window.clearTimeout(retry);
     };
-  }, [isSupported, onVoiceAutoSelect]);
+  }, [isBrowserSpeechSupported, onVoiceAutoSelect]);
 
-  // Reset position when document text changes
   useEffect(() => {
     runTokenRef.current += 1;
     clearTimers();
-    if (isSupported) {
+    stopAudioEls();
+    if (isBrowserSpeechSupported) {
       window.speechSynthesis.cancel();
     }
+    setIsSynthesizing(false);
     setStatus('idle');
     setCurrentSentenceIndex(0);
     setCurrentWordIndex(-1);
     setError(null);
-  }, [text, clearTimers, isSupported]);
+  }, [text, clearTimers, stopAudioEls, isBrowserSpeechSupported]);
 
-  // Clean up on unmount
   useEffect(() => {
+    const cache = audioCacheRef.current;
     return () => {
       runTokenRef.current += 1;
       clearTimers();
-      if (isSupported) {
+      stopAudioEls();
+      if (isBrowserSpeechSupported) {
         window.speechSynthesis.cancel();
       }
+      cache.forEach((url) => URL.revokeObjectURL(url));
+      cache.clear();
     };
-  }, [clearTimers, isSupported]);
+  }, [clearTimers, stopAudioEls, isBrowserSpeechSupported]);
 
-  const speakSentence = useCallback(
+  const fetchTinyTTSUrl = useCallback(
+    async (sentenceText: string, speaker: TinySpeaker, speed: number): Promise<string> => {
+      const spoken = settingsRef.current.smoothText
+        ? normalizeForSpeech(sentenceText)
+        : sentenceText;
+      const bucketSpeed = Math.max(0.5, Math.min(3.0, Math.round(speed * 20) / 20));
+      const key = `${speaker}::${bucketSpeed.toFixed(2)}::${spoken}`;
+
+      const cached = audioCacheRef.current.get(key);
+      if (cached) return cached;
+
+      const existing = inflightRef.current.get(key);
+      if (existing) return existing;
+
+      const req = fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: spoken,
+          speaker,
+          speed: bucketSpeed,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          audioCacheRef.current.set(key, url);
+          return url;
+        })
+        .finally(() => {
+          inflightRef.current.delete(key);
+        });
+
+      inflightRef.current.set(key, req);
+      return req;
+    },
+    []
+  );
+
+  const speakBrowserSentence = useCallback(
     (index: number, token: number) => {
-      if (!isSupported) {
-        setError('Your browser does not support Web Speech synthesis. Try Chrome, Edge, or Safari.');
+      if (!isBrowserSpeechSupported) {
+        setError('Your browser does not support Web Speech synthesis.');
         return;
       }
 
@@ -125,12 +196,16 @@ export function useSpeechEngine({
       }
 
       clearTimers();
+      stopAudioEls();
       setPreviewingVoiceURI(null);
       setError(null);
 
       const sentence = list[index];
       const activeSettings = settingsRef.current;
-      const utterance = new SpeechSynthesisUtterance(sentence.text);
+      const spokenText = activeSettings.smoothText
+        ? normalizeForSpeech(sentence.text)
+        : sentence.text;
+      const utterance = new SpeechSynthesisUtterance(spokenText);
 
       const selectedInfo =
         voicesRef.current.find((v) => v.voice.voiceURI === activeSettings.voiceURI) ||
@@ -149,17 +224,24 @@ export function useSpeechEngine({
       setStatus('playing');
       boundarySeenRef.current = false;
 
-      // Fallback highlighter for voices that don't emit word boundary events (e.g. some Google cloud voices)
       const wordCount = Math.max(1, sentence.words.length);
-      const msPerWord = Math.max(95, Math.round((60000 / (160 * utterance.rate))));
+      const msPerWord = Math.max(95, Math.round(60000 / (160 * utterance.rate)));
       let fallbackIdx = 0;
 
       const startFallback = window.setTimeout(() => {
-        if (runTokenRef.current !== token || boundarySeenRef.current || statusRef.current !== 'playing') {
+        if (
+          runTokenRef.current !== token ||
+          boundarySeenRef.current ||
+          statusRef.current !== 'playing'
+        ) {
           return;
         }
         fallbackTimerRef.current = window.setInterval(() => {
-          if (runTokenRef.current !== token || boundarySeenRef.current || statusRef.current !== 'playing') {
+          if (
+            runTokenRef.current !== token ||
+            boundarySeenRef.current ||
+            statusRef.current !== 'playing'
+          ) {
             if (fallbackTimerRef.current !== null) {
               window.clearInterval(fallbackTimerRef.current);
               fallbackTimerRef.current = null;
@@ -192,15 +274,14 @@ export function useSpeechEngine({
       utterance.onend = () => {
         window.clearTimeout(startFallback);
         clearTimers();
-        if (runTokenRef.current !== token) return;
-        if (statusRef.current !== 'playing') return;
+        if (runTokenRef.current !== token || statusRef.current !== 'playing') return;
 
         const nextIdx = index + 1;
         if (nextIdx < sentencesRef.current.length) {
           const delay = Math.max(0, settingsRef.current.pauseBetweenSentencesMs);
           sentenceDelayTimerRef.current = window.setTimeout(() => {
             if (runTokenRef.current === token && statusRef.current === 'playing') {
-              speakSentence(nextIdx, token);
+              speakBrowserSentence(nextIdx, token);
             }
           }, delay);
         } else {
@@ -214,41 +295,153 @@ export function useSpeechEngine({
         window.clearTimeout(startFallback);
         clearTimers();
         if (runTokenRef.current !== token) return;
-        // 'interrupted' and 'canceled' happen normally on skip/stop/rate change
         if (event.error === 'interrupted' || event.error === 'canceled') return;
-        setError(`Playback paused (${event.error}). Try selecting a different local voice.`);
+        setError(`Playback paused (${event.error}). Try selecting another voice.`);
         setStatus('idle');
       };
 
       window.speechSynthesis.speak(utterance);
     },
-    [clearTimers, isSupported]
+    [clearTimers, isBrowserSpeechSupported, stopAudioEls]
+  );
+
+  const speakTinySentence = useCallback(
+    async (index: number, token: number) => {
+      const list = sentencesRef.current;
+      if (index < 0 || index >= list.length) {
+        clearTimers();
+        stopAudioEls();
+        setIsSynthesizing(false);
+        setStatus('idle');
+        setCurrentSentenceIndex(0);
+        setCurrentWordIndex(-1);
+        return;
+      }
+
+      clearTimers();
+      stopAudioEls();
+      setPreviewingVoiceURI(null);
+      setError(null);
+      setCurrentSentenceIndex(index);
+      setCurrentWordIndex(0);
+      setStatus('playing');
+      setIsSynthesizing(true);
+
+      const sentence = list[index];
+      const activeSettings = settingsRef.current;
+
+      try {
+        const audioUrl = await fetchTinyTTSUrl(
+          sentence.text,
+          activeSettings.tinySpeaker,
+          activeSettings.rate
+        );
+        if (runTokenRef.current !== token) {
+          setIsSynthesizing(false);
+          return;
+        }
+
+        setIsSynthesizing(false);
+        const audio = new Audio(audioUrl);
+        audio.volume = Math.max(0, Math.min(1, settingsRef.current.volume));
+        audioRef.current = audio;
+
+        // Pre-buffer the next sentence while current audio plays
+        const nextIdx = index + 1;
+        if (nextIdx < sentencesRef.current.length) {
+          fetchTinyTTSUrl(
+            sentencesRef.current[nextIdx].text,
+            settingsRef.current.tinySpeaker,
+            settingsRef.current.rate
+          ).catch(() => {
+            // Silently ignore prefetch failures; handled when turn arrives
+          });
+        }
+
+        audio.ontimeupdate = () => {
+          if (runTokenRef.current !== token || !audio.duration) return;
+          const progress = audio.currentTime / audio.duration;
+          const wordCount = Math.max(1, sentence.words.length);
+          const idx = Math.min(wordCount - 1, Math.floor(progress * wordCount));
+          setCurrentWordIndex(idx);
+        };
+
+        audio.onended = () => {
+          if (runTokenRef.current !== token || statusRef.current !== 'playing') return;
+          const next = index + 1;
+          if (next < sentencesRef.current.length) {
+            const delay = Math.max(0, settingsRef.current.pauseBetweenSentencesMs);
+            sentenceDelayTimerRef.current = window.setTimeout(() => {
+              if (runTokenRef.current === token && statusRef.current === 'playing') {
+                void speakTinySentence(next, token);
+              }
+            }, delay);
+          } else {
+            setStatus('idle');
+            setCurrentSentenceIndex(0);
+            setCurrentWordIndex(-1);
+          }
+        };
+
+        audio.onerror = () => {
+          if (runTokenRef.current !== token) return;
+          setError('TinyTTS audio playback failed. Falling back to Browser voices.');
+          speakBrowserSentence(index, token);
+        };
+
+        await audio.play();
+      } catch {
+        if (runTokenRef.current !== token) return;
+        setIsSynthesizing(false);
+        setError('TinyTTS server was unreachable. Switched to Browser voice.');
+        speakBrowserSentence(index, token);
+      }
+    },
+    [clearTimers, fetchTinyTTSUrl, speakBrowserSentence, stopAudioEls]
   );
 
   const playFromSentence = useCallback(
     (index: number) => {
-      if (!isSupported) {
-        setError('Your browser does not support Web Speech synthesis.');
-        return;
-      }
       if (sentencesRef.current.length === 0) return;
       const clamped = Math.max(0, Math.min(index, sentencesRef.current.length - 1));
       runTokenRef.current += 1;
       const token = runTokenRef.current;
       clearTimers();
-      window.speechSynthesis.cancel();
-      // Small delay prevents Chrome dropping the utterance immediately after cancel()
-      window.setTimeout(() => {
-        if (runTokenRef.current === token) {
-          speakSentence(clamped, token);
-        }
-      }, 25);
+      stopAudioEls();
+      if (isBrowserSpeechSupported) {
+        window.speechSynthesis.cancel();
+      }
+
+      if (settingsRef.current.engineMode === 'tinytts') {
+        void speakTinySentence(clamped, token);
+      } else {
+        window.setTimeout(() => {
+          if (runTokenRef.current === token) {
+            speakBrowserSentence(clamped, token);
+          }
+        }, 25);
+      }
     },
-    [clearTimers, isSupported, speakSentence]
+    [clearTimers, isBrowserSpeechSupported, speakBrowserSentence, speakTinySentence, stopAudioEls]
   );
 
   const togglePlayPause = useCallback(() => {
-    if (!isSupported) {
+    if (settingsRef.current.engineMode === 'tinytts') {
+      if (statusRef.current === 'playing' && audioRef.current) {
+        audioRef.current.pause();
+        setStatus('paused');
+        return;
+      }
+      if (statusRef.current === 'paused' && audioRef.current) {
+        void audioRef.current.play();
+        setStatus('playing');
+        return;
+      }
+      playFromSentence(sentenceIndexRef.current);
+      return;
+    }
+
+    if (!isBrowserSpeechSupported) {
       setError('Your browser does not support Web Speech synthesis.');
       return;
     }
@@ -263,7 +456,6 @@ export function useSpeechEngine({
     if (statusRef.current === 'paused') {
       window.speechSynthesis.resume();
       setStatus('playing');
-      // If Chrome dropped paused state internally, restart current sentence smoothly
       window.setTimeout(() => {
         if (statusRef.current === 'playing' && !window.speechSynthesis.speaking) {
           playFromSentence(sentenceIndexRef.current);
@@ -273,19 +465,21 @@ export function useSpeechEngine({
     }
 
     playFromSentence(sentenceIndexRef.current);
-  }, [clearTimers, isSupported, playFromSentence]);
+  }, [clearTimers, isBrowserSpeechSupported, playFromSentence]);
 
   const stop = useCallback(() => {
     runTokenRef.current += 1;
     clearTimers();
-    if (isSupported) {
+    stopAudioEls();
+    if (isBrowserSpeechSupported) {
       window.speechSynthesis.cancel();
     }
+    setIsSynthesizing(false);
     setPreviewingVoiceURI(null);
     setStatus('idle');
     setCurrentSentenceIndex(0);
     setCurrentWordIndex(-1);
-  }, [clearTimers, isSupported]);
+  }, [clearTimers, isBrowserSpeechSupported, stopAudioEls]);
 
   const skipNext = useCallback(() => {
     const next = Math.min(sentencesRef.current.length - 1, sentenceIndexRef.current + 1);
@@ -307,21 +501,62 @@ export function useSpeechEngine({
     }
   }, [playFromSentence]);
 
-  // Smooth live restart when rate, pitch, or voice changes while playing
   const restartIfPlaying = useCallback(() => {
     if (statusRef.current === 'playing') {
       playFromSentence(sentenceIndexRef.current);
     }
   }, [playFromSentence]);
 
+  const previewTinyVoice = useCallback(
+    async (speaker: TinySpeaker, sampleText?: string) => {
+      runTokenRef.current += 1;
+      const token = runTokenRef.current;
+      clearTimers();
+      stopAudioEls();
+      if (isBrowserSpeechSupported) {
+        window.speechSynthesis.cancel();
+      }
+      setStatus('idle');
+      setCurrentWordIndex(-1);
+      setPreviewingVoiceURI(`tiny:${speaker}`);
+      setIsSynthesizing(true);
+
+      try {
+        const line =
+          sampleText?.trim() ||
+          'The difference lives in tiny pauses between clauses and clear, natural pacing.';
+        const url = await fetchTinyTTSUrl(line, speaker, settingsRef.current.rate);
+        if (runTokenRef.current !== token) return;
+
+        setIsSynthesizing(false);
+        const audio = new Audio(url);
+        audio.volume = Math.max(0, Math.min(1, settingsRef.current.volume));
+        previewAudioRef.current = audio;
+        audio.onended = () => {
+          setPreviewingVoiceURI((prev) => (prev === `tiny:${speaker}` ? null : prev));
+        };
+        audio.onerror = () => {
+          setPreviewingVoiceURI((prev) => (prev === `tiny:${speaker}` ? null : prev));
+        };
+        await audio.play();
+      } catch {
+        setIsSynthesizing(false);
+        setPreviewingVoiceURI(null);
+        setError('Could not preview TinyTTS right now.');
+      }
+    },
+    [clearTimers, fetchTinyTTSUrl, isBrowserSpeechSupported, stopAudioEls]
+  );
+
   const previewVoice = useCallback(
     (voiceURI: string, sampleText?: string) => {
-      if (!isSupported) return;
+      if (!isBrowserSpeechSupported) return;
       const target = voicesRef.current.find((v) => v.voice.voiceURI === voiceURI);
       if (!target) return;
 
       runTokenRef.current += 1;
       clearTimers();
+      stopAudioEls();
       window.speechSynthesis.cancel();
       setStatus('idle');
       setCurrentWordIndex(-1);
@@ -329,9 +564,11 @@ export function useSpeechEngine({
 
       const line =
         sampleText?.trim() ||
-        `Hello, I am ${target.cleanName}. Reading at ${settingsRef.current.rate.toFixed(2).replace(/\.00$/, '')} times normal speed with natural pacing and clear pauses.`;
+        'The difference lives in tiny pauses between clauses and clear, natural pacing.';
 
-      const utterance = new SpeechSynthesisUtterance(line);
+      const utterance = new SpeechSynthesisUtterance(
+        settingsRef.current.smoothText ? normalizeForSpeech(line) : line
+      );
       utterance.voice = target.voice;
       utterance.lang = target.lang;
       utterance.rate = Math.max(0.5, Math.min(3, settingsRef.current.rate));
@@ -349,18 +586,20 @@ export function useSpeechEngine({
         window.speechSynthesis.speak(utterance);
       }, 25);
     },
-    [clearTimers, isSupported]
+    [clearTimers, isBrowserSpeechSupported, stopAudioEls]
   );
 
   const stopPreview = useCallback(() => {
-    if (isSupported) {
+    stopAudioEls();
+    if (isBrowserSpeechSupported) {
       window.speechSynthesis.cancel();
     }
+    setIsSynthesizing(false);
     setPreviewingVoiceURI(null);
-  }, [isSupported]);
+  }, [isBrowserSpeechSupported, stopAudioEls]);
 
   return {
-    isSupported,
+    isSupported: isBrowserSpeechSupported,
     voices,
     sentences,
     status,
@@ -368,6 +607,7 @@ export function useSpeechEngine({
     currentWordIndex,
     error,
     previewingVoiceURI,
+    isSynthesizing,
     togglePlayPause,
     playFromSentence,
     stop,
@@ -375,6 +615,7 @@ export function useSpeechEngine({
     skipPrev,
     restartIfPlaying,
     previewVoice,
+    previewTinyVoice,
     stopPreview,
   };
 }

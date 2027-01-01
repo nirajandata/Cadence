@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download, Play, Pause, SkipBack, SkipForward, X } from 'lucide-react';
-import type { HighlightColor, ReaderSettings, VoiceInfo } from '../types';
+import type { HighlightColor, ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
+import { TINY_VOICES } from '../types';
 import { buildExtensionFiles } from '../utils/extensionGenerator';
 import { HIGHLIGHT_THEMES } from '../utils/speechUtils';
 
@@ -31,9 +32,11 @@ export function ExtensionView({
   const selectedFile = files.find((f) => f.path === selectedPath) || files[0];
   const formattedRate = `${settings.rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
   const activeVoiceName =
-    voices.find((v) => v.voice.voiceURI === settings.voiceURI)?.cleanName ||
-    voices[0]?.cleanName ||
-    'System Voice';
+    settings.engineMode === 'tinytts'
+      ? `TinyTTS ${settings.tinySpeaker === 'MALE' ? 'Male' : 'Female'}`
+      : voices.find((v) => v.voice.voiceURI === settings.voiceURI)?.cleanName ||
+        voices[0]?.cleanName ||
+        'System Voice';
 
   const handleCopy = async (content: string, path: string) => {
     try {
@@ -41,7 +44,7 @@ export function ExtensionView({
       setCopiedPath(path);
       window.setTimeout(() => setCopiedPath((prev) => (prev === path ? null : prev)), 1800);
     } catch {
-      // Fallback ignored if clipboard blocked
+      // Clipboard blocked
     }
   };
 
@@ -53,7 +56,7 @@ export function ExtensionView({
             Chrome Extension Package
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Customize your default speed, pitch, voice, and highlight color below. Your exact choices are bundled directly into the Manifest V3 ZIP download.
+            Includes both TinyTTS (inline 44.1 kHz playback via this server’s `/api/tts`) and offline Browser voices. Your chosen defaults are baked straight into the ZIP.
           </p>
         </div>
 
@@ -68,9 +71,8 @@ export function ExtensionView({
         </button>
       </div>
 
-      {/* Live Preview Row: Toolbar Popup + Injected Webpage Bar */}
+      {/* Live Preview Row */}
       <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-8 items-stretch">
-        {/* Interactive Extension Popup Mockup */}
         <section className="bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-3">
             Toolbar popup preview
@@ -82,7 +84,7 @@ export function ExtensionView({
                 Cadence
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Free Read Aloud
+                TinyTTS · Free
               </span>
             </div>
 
@@ -104,29 +106,87 @@ export function ExtensionView({
             </div>
 
             <div>
-              <label
-                htmlFor="popup-preview-voice"
-                className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-              >
-                Default voice
-              </label>
-              <select
-                id="popup-preview-voice"
-                value={settings.voiceURI}
-                onChange={(e) => onUpdateSettings({ voiceURI: e.target.value }, true)}
-                className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              >
-                {voices.length === 0 ? (
-                  <option value="">System default</option>
-                ) : (
-                  voices.map((v) => (
-                    <option key={v.voice.voiceURI} value={v.voice.voiceURI}>
-                      {v.cleanName}
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Voice engine
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ engineMode: 'tinytts' })}
+                  className={`h-7 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                    settings.engineMode === 'tinytts'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  TinyTTS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ engineMode: 'browser' })}
+                  className={`h-7 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                    settings.engineMode === 'browser'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Browser
+                </button>
+              </div>
             </div>
+
+            {settings.engineMode === 'tinytts' ? (
+              <div>
+                <label
+                  htmlFor="popup-preview-tiny"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  TinyTTS speaker
+                </label>
+                <select
+                  id="popup-preview-tiny"
+                  value={settings.tinySpeaker}
+                  onChange={(e) =>
+                    onUpdateSettings({ tinySpeaker: e.target.value as TinySpeaker })
+                  }
+                  className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                >
+                  {TINY_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} (44.1 kHz)
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                  Plays inline on any page via this server’s `/api/tts` with Browser fallback.
+                </p>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="popup-preview-voice"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Browser voice
+                </label>
+                <select
+                  id="popup-preview-voice"
+                  value={settings.voiceURI}
+                  onChange={(e) => onUpdateSettings({ voiceURI: e.target.value }, true)}
+                  className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                >
+                  {voices.length === 0 ? (
+                    <option value="">System default</option>
+                  ) : (
+                    voices.map((v) => (
+                      <option key={v.voice.voiceURI} value={v.voice.voiceURI}>
+                        {v.cleanName}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between text-[11px] mb-1">
@@ -148,30 +208,6 @@ export function ExtensionView({
                 step={0.05}
                 value={settings.rate}
                 onChange={(e) => onUpdateSettings({ rate: Number(e.target.value) })}
-                className="w-full cadence-range"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <label
-                  htmlFor="popup-preview-pitch"
-                  className="font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Pitch
-                </label>
-                <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                  {settings.pitch.toFixed(2)}
-                </span>
-              </div>
-              <input
-                id="popup-preview-pitch"
-                type="range"
-                min={0.7}
-                max={1.3}
-                step={0.05}
-                value={settings.pitch}
-                onChange={(e) => onUpdateSettings({ pitch: Number(e.target.value) })}
                 className="w-full cadence-range"
               />
             </div>
@@ -214,8 +250,8 @@ export function ExtensionView({
               <button
                 type="button"
                 onClick={() => {
-                  const target = settings.voiceURI || voices[0]?.voice.voiceURI;
-                  if (target) onPreviewVoice(target);
+                  const target = settings.voiceURI || voices[0]?.voice.voiceURI || '';
+                  onPreviewVoice(target);
                 }}
                 className="text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
               >
@@ -225,14 +261,12 @@ export function ExtensionView({
           </div>
         </section>
 
-        {/* Simulated Webpage with Floating Read Aloud Bar */}
         <section className="bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-3">
             Injected webpage bar preview
           </div>
 
           <div className="flex-1 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
-            {/* Minimal browser address strip */}
             <div className="h-9 px-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
               <div className="flex items-center gap-1.5" aria-hidden="true">
                 <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-700" />
@@ -244,14 +278,13 @@ export function ExtensionView({
               </div>
             </div>
 
-            {/* Simulated article surface with floating Cadence bar */}
             <div className="relative flex-1 p-6 sm:p-8 space-y-6">
-              <div className="mx-auto max-w-fit flex flex-wrap items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg">
+              <div className="mx-auto max-w-fit flex flex-wrap items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 shadow-lg">
                 <button
                   type="button"
                   aria-label="Preview previous"
                   onClick={() => setMockPlaying(true)}
-                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-200 hover:bg-slate-800 cursor-pointer"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -276,17 +309,17 @@ export function ExtensionView({
                   type="button"
                   aria-label="Preview next"
                   onClick={() => setMockPlaying(true)}
-                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-200 hover:bg-slate-800 cursor-pointer"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-1.5 text-xs font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                <span className="px-1.5 text-xs font-mono tabular-nums text-slate-200">
                   {formattedRate}
                 </span>
-                <span className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 truncate max-w-[140px]">
+                <span className="px-2 py-1 text-[11px] rounded border border-slate-700 text-slate-300 truncate max-w-[140px]">
                   {activeVoiceName}
                 </span>
-                <span className="px-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <span className="px-1 text-[11px] font-mono tabular-nums text-slate-400">
                   2/8
                 </span>
                 <span className="w-6 h-6 inline-flex items-center justify-center text-slate-400">
@@ -296,20 +329,17 @@ export function ExtensionView({
 
               <div className="max-w-[54ch] mx-auto space-y-3 font-serif text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
                 <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                  Reading on the open web without visual fatigue
+                  Inline TinyTTS playback on any webpage
                 </h3>
                 <p>
-                  When Cadence starts on a news article, essay, or documentation page, it strips away sidebars and navigation menus automatically.
+                  When you click Read full page with TinyTTS enabled, Cadence streams 44.1 kHz audio directly into the floating dark toolbar with no extra tabs.
                 </p>
                 <p>
                   <span
                     className={`rounded px-1 py-0.5 text-slate-900 dark:text-slate-100 ${HIGHLIGHT_THEMES[settings.highlightColor].sentenceClass}`}
                   >
-                    The active paragraph is softly highlighted and kept centered in view as you adjust playback speed on the fly.
+                    The active sentence stays highlighted and centered in view as you adjust reading speed from 0.5× to 3.0×.
                   </span>
-                </p>
-                <p>
-                  You can right-click any highlighted sentence on the page and choose “Read selected text aloud” to start right there.
                 </p>
               </div>
             </div>
@@ -317,19 +347,18 @@ export function ExtensionView({
         </section>
       </div>
 
-      {/* Full Source Code Inspector for Transparency */}
+      {/* Source File Inspector */}
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">
           <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
             Included Source Files
           </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Zero trackers · Zero external servers · Manifest V3
+            Flat ZIP root · Manifest V3 · TinyTTS + Browser fallback
           </span>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)]">
-          {/* File list */}
           <div className="border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80">
             {files.map((file) => {
               const active = file.path === selectedFile.path;
@@ -353,7 +382,6 @@ export function ExtensionView({
             })}
           </div>
 
-          {/* Code view */}
           <div className="flex flex-col min-w-0">
             <div className="h-11 px-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-4">
               <span className="font-mono text-xs font-medium text-slate-800 dark:text-slate-200">

@@ -2,7 +2,15 @@ import JSZip from 'jszip';
 import type { ExtensionFile, ReaderSettings } from '../types';
 
 export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
+  const defaultOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://ais-pre-u4wfd25sfhhneex3cq2tay-619936925455.asia-east1.run.app';
+
   const defaultConfig = {
+    engineMode: settings.engineMode || 'tinytts',
+    tinySpeaker: settings.tinySpeaker || 'FEMALE',
+    tinyApiUrl: `${defaultOrigin.replace(/\/+$/, '')}/api/tts`,
     rate: Number(settings.rate.toFixed(2)),
     pitch: Number(settings.pitch.toFixed(2)),
     volume: Number(settings.volume.toFixed(2)),
@@ -17,9 +25,9 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.0.0',
+      version: '1.1.0',
       description:
-        'Microsoft Read Aloud-style webpage reader with adjustable speeds, natural browser voices, and live highlighting. Completely free.',
+        'Microsoft Read Aloud-style webpage reader with TinyTTS (44.1 kHz, CMU dictionary), adjustable speeds, and offline Browser voice fallback.',
       permissions: ['activeTab', 'scripting', 'storage', 'contextMenus'],
       action: {
         default_title: 'Cadence Read Aloud',
@@ -61,7 +69,7 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     2
   );
 
-  const backgroundJs = `// Cadence Read Aloud — Manifest V3 service worker
+  const backgroundJs = `// Cadence Read Aloud - Manifest V3 service worker
 const MENU_READ_SELECTION = 'cadence-read-selection';
 const MENU_READ_PAGE = 'cadence-read-page';
 
@@ -82,7 +90,6 @@ async function sendToTab(tabId, message) {
   try {
     await chrome.tabs.sendMessage(tabId, message);
   } catch {
-    // Inject content script lazily if the tab was open before install
     await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] });
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tabId, message);
@@ -107,7 +114,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 `;
 
-  const contentCss = `/* Cadence floating Read Aloud toolbar and inline highlight styles */
+  const contentCss = `/* Cadence floating Read Aloud toolbar (Dark Mode) */
 #cadence-bar {
   position: fixed;
   top: 16px;
@@ -174,7 +181,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 #cadence-bar .cadence-meta {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  opacity: 0.72;
+  opacity: 0.78;
   padding: 0 4px;
   white-space: nowrap;
 }
@@ -185,23 +192,23 @@ chrome.commands.onCommand.addListener(async (command) => {
 }
 
 .cadence-highlight-amber {
-  background-color: rgba(250, 204, 21, 0.38) !important;
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.38);
+  background-color: rgba(250, 204, 21, 0.32) !important;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.32);
 }
 
 .cadence-highlight-blue {
-  background-color: rgba(59, 130, 246, 0.25) !important;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+  background-color: rgba(59, 130, 246, 0.28) !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
 }
 
 .cadence-highlight-mint {
-  background-color: rgba(16, 185, 129, 0.25) !important;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+  background-color: rgba(16, 185, 129, 0.26) !important;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.26);
 }
 
 .cadence-highlight-lavender {
-  background-color: rgba(139, 92, 246, 0.25) !important;
-  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.25);
+  background-color: rgba(139, 92, 246, 0.28) !important;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.28);
 }
 `;
 
@@ -212,7 +219,8 @@ chrome.commands.onCommand.addListener(async (command) => {
   const DEFAULT_CONFIG = ${JSON.stringify(defaultConfig, null, 2)};
 
   const NATURAL_RE = /natural|neural|multilingual|online|aria|jenny|guy|ava|andrew|emma|brian|sonia|ryan|libby|clara/i;
-  const ENHANCED_RE = /enhanced|premium|google|samantha|daniel|moira|tessa|karen/i;
+  const ENHANCED_RE = /enhanced|premium|google uk english female|google uk english|google us english|google|samantha|daniel|moira|tessa|karen/i;
+  const ROBOTIC_RE = /microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|espeak|festival|compact|zarvox|fred|albert|ralph|bruce/i;
 
   let config = { ...DEFAULT_CONFIG };
   let items = [];
@@ -220,6 +228,8 @@ chrome.commands.onCommand.addListener(async (command) => {
   let state = 'idle';
   let activeEl = null;
   let barEl = null;
+  let tinyAudio = null;
+  let runToken = 0;
 
   function loadSettings() {
     return new Promise((resolve) => {
@@ -230,17 +240,53 @@ chrome.commands.onCommand.addListener(async (command) => {
     });
   }
 
+  function normalizeForSpeech(text) {
+    return text
+      .replace(/https?:\\/\\/(?:www\\.)?([^/\\s]+)[^\\s]*/gi, '$1')
+      .replace(/[\`*_#]+/g, '')
+      .replace(/\\be\\.g\\.,?\\s*/gi, 'for example, ')
+      .replace(/\\bi\\.e\\.,?\\s*/gi, 'that is, ')
+      .replace(/\\betc\\./gi, 'et cetera')
+      .replace(/\\bvs\\.\\s*/gi, 'versus ')
+      .replace(/\\bDr\\.\\s+/g, 'Doctor ')
+      .replace(/\\bMr\\.\\s+/g, 'Mister ')
+      .replace(/\\bMrs\\.\\s+/g, 'Missus ')
+      .replace(/\\s*&\\s*/g, ' and ')
+      .replace(/\\s*[—–]\\s*/g, ', ')
+      .replace(/(\\d+(?:\\.\\d+)?)\\s*[x×]\\b/gi, '$1 times')
+      .replace(/\\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function splitIntoNaturalSentences(text) {
+    const cleaned = text.replace(/\\s+/g, ' ').trim();
+    if (!cleaned) return [];
+    const parts = cleaned.match(/[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g) || [cleaned];
+    return parts.map((p) => p.trim()).filter((p) => p.length > 0);
+  }
+
   function rankVoices() {
     const raw = window.speechSynthesis.getVoices() || [];
     return raw.slice().sort((a, b) => {
       const score = (v) => {
         const s = v.name + ' ' + v.voiceURI;
-        if (NATURAL_RE.test(s)) return 100;
-        if (ENHANCED_RE.test(s)) return 60;
-        return 10;
+        if (ROBOTIC_RE.test(s)) return 1;
+        if (NATURAL_RE.test(s)) return 120;
+        if (/google uk english female/i.test(s)) return 95;
+        if (ENHANCED_RE.test(s)) return 75;
+        return 20;
       };
       return score(b) - score(a);
     });
+  }
+
+  function stopTinyAudio() {
+    if (tinyAudio) {
+      tinyAudio.pause();
+      tinyAudio.onended = null;
+      tinyAudio.onerror = null;
+      tinyAudio = null;
+    }
   }
 
   function clearHighlight() {
@@ -269,18 +315,18 @@ chrome.commands.onCommand.addListener(async (command) => {
   function extractPageBlocks() {
     const root = document.querySelector('article, main, [role="main"]') || document.body;
     const nodes = Array.from(root.querySelectorAll('h1, h2, h3, p, li, blockquote'));
-    return nodes
-      .filter((el) => {
-        if (el.closest('#cadence-bar, nav, header, footer, aside, script, style')) return false;
-        const rect = el.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) return false;
-        const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-        return text.length >= 20;
-      })
-      .map((el) => ({
-        text: (el.innerText || '').replace(/\\s+/g, ' ').trim(),
-        el,
-      }));
+    const chunks = [];
+    nodes.forEach((el) => {
+      if (el.closest('#cadence-bar, nav, header, footer, aside, script, style')) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const rawText = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (rawText.length < 20) return;
+      splitIntoNaturalSentences(rawText).forEach((sentence) => {
+        chunks.push({ text: sentence, el });
+      });
+    });
+    return chunks;
   }
 
   function ensureBar() {
@@ -294,7 +340,11 @@ chrome.commands.onCommand.addListener(async (command) => {
       <button data-action="slower" title="Slower">−</button>
       <span class="cadence-meta" data-role="rate">\${config.rate.toFixed(2)}×</span>
       <button data-action="faster" title="Faster">+</button>
-      <select data-role="voice" aria-label="Select voice"></select>
+      <select data-role="engine" aria-label="Engine">
+        <option value="tinytts">TinyTTS</option>
+        <option value="browser">Browser</option>
+      </select>
+      <select data-role="voice" aria-label="Voice"></select>
       <span class="cadence-meta" data-role="progress">1/1</span>
       <button data-action="close" title="Close">✕</button>
     \`;
@@ -311,9 +361,21 @@ chrome.commands.onCommand.addListener(async (command) => {
       if (action === 'faster') updateRate(Math.min(3, Number((config.rate + 0.1).toFixed(2))));
     });
 
+    barEl.querySelector('[data-role="engine"]').addEventListener('change', (e) => {
+      config.engineMode = e.target.value;
+      chrome.storage.sync.set({ engineMode: config.engineMode });
+      populateVoiceSelect();
+      if (state === 'playing') speakCurrent();
+    });
+
     barEl.querySelector('[data-role="voice"]').addEventListener('change', (e) => {
-      config.voiceURI = e.target.value;
-      chrome.storage.sync.set({ voiceURI: config.voiceURI });
+      if (config.engineMode === 'tinytts') {
+        config.tinySpeaker = e.target.value;
+        chrome.storage.sync.set({ tinySpeaker: config.tinySpeaker });
+      } else {
+        config.voiceURI = e.target.value;
+        chrome.storage.sync.set({ voiceURI: config.voiceURI });
+      }
       if (state === 'playing') speakCurrent();
     });
 
@@ -324,9 +386,26 @@ chrome.commands.onCommand.addListener(async (command) => {
 
   function populateVoiceSelect() {
     if (!barEl) return;
+    const engineSelect = barEl.querySelector('[data-role="engine"]');
+    if (engineSelect) engineSelect.value = config.engineMode || 'tinytts';
     const select = barEl.querySelector('[data-role="voice"]');
-    const voices = rankVoices();
     select.innerHTML = '';
+
+    if (config.engineMode === 'tinytts') {
+      [
+        { value: 'FEMALE', label: 'TinyTTS Female' },
+        { value: 'MALE', label: 'TinyTTS Male' },
+      ].forEach((s) => {
+        const opt = document.createElement('option');
+        opt.value = s.value;
+        opt.textContent = s.label;
+        if (s.value === (config.tinySpeaker || 'FEMALE')) opt.selected = true;
+        select.appendChild(opt);
+      });
+      return;
+    }
+
+    const voices = rankVoices();
     voices.forEach((v) => {
       const opt = document.createElement('option');
       opt.value = v.voiceURI;
@@ -351,14 +430,9 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (state === 'playing') speakCurrent();
   }
 
-  function speakCurrent() {
-    if (!items.length || currentIndex >= items.length) {
-      stopAndClose();
-      return;
-    }
+  function speakBrowserItem(item, token) {
     window.speechSynthesis.cancel();
-    const item = items[currentIndex];
-    const utterance = new SpeechSynthesisUtterance(item.text);
+    const utterance = new SpeechSynthesisUtterance(normalizeForSpeech(item.text));
     const voices = rankVoices();
     const picked = voices.find((v) => v.voiceURI === config.voiceURI) || voices[0];
     if (picked) {
@@ -374,11 +448,11 @@ chrome.commands.onCommand.addListener(async (command) => {
     syncBar();
 
     utterance.onend = () => {
-      if (state !== 'playing') return;
+      if (runToken !== token || state !== 'playing') return;
       if (currentIndex + 1 < items.length) {
         currentIndex += 1;
         setTimeout(() => {
-          if (state === 'playing') speakCurrent();
+          if (runToken === token && state === 'playing') speakCurrent();
         }, config.pauseBetweenSentencesMs || 120);
       } else {
         stopAndClose();
@@ -386,6 +460,69 @@ chrome.commands.onCommand.addListener(async (command) => {
     };
 
     setTimeout(() => window.speechSynthesis.speak(utterance), 25);
+  }
+
+  async function speakTinyItem(item, token) {
+    applyHighlight(item.el);
+    state = 'playing';
+    syncBar();
+
+    try {
+      const apiUrl = (config.tinyApiUrl || '').trim();
+      if (!apiUrl) throw new Error('No TinyTTS URL configured');
+      const res = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: normalizeForSpeech(item.text),
+          speaker: config.tinySpeaker || 'FEMALE',
+          speed: Number(config.rate) || 1.0,
+        }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      if (runToken !== token || state !== 'playing') return;
+
+      const url = URL.createObjectURL(blob);
+      tinyAudio = new Audio(url);
+      tinyAudio.volume = Math.max(0, Math.min(1, Number(config.volume) || 1));
+      tinyAudio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (runToken !== token || state !== 'playing') return;
+        if (currentIndex + 1 < items.length) {
+          currentIndex += 1;
+          setTimeout(() => {
+            if (runToken === token && state === 'playing') speakCurrent();
+          }, config.pauseBetweenSentencesMs || 120);
+        } else {
+          stopAndClose();
+        }
+      };
+      tinyAudio.onerror = () => {
+        URL.revokeObjectURL(url);
+        if (runToken === token && state === 'playing') speakBrowserItem(item, token);
+      };
+      await tinyAudio.play();
+    } catch {
+      if (runToken === token && state === 'playing') speakBrowserItem(item, token);
+    }
+  }
+
+  function speakCurrent() {
+    if (!items.length || currentIndex >= items.length) {
+      stopAndClose();
+      return;
+    }
+    runToken += 1;
+    const token = runToken;
+    stopTinyAudio();
+    window.speechSynthesis.cancel();
+    const item = items[currentIndex];
+    if (config.engineMode === 'tinytts') {
+      speakTinyItem(item, token);
+    } else {
+      speakBrowserItem(item, token);
+    }
   }
 
   function jumpTo(index) {
@@ -396,11 +533,13 @@ chrome.commands.onCommand.addListener(async (command) => {
 
   function togglePlayPause() {
     if (state === 'playing') {
-      window.speechSynthesis.pause();
+      if (tinyAudio) tinyAudio.pause();
+      else window.speechSynthesis.pause();
       state = 'paused';
       syncBar();
     } else if (state === 'paused') {
-      window.speechSynthesis.resume();
+      if (tinyAudio) tinyAudio.play();
+      else window.speechSynthesis.resume();
       state = 'playing';
       syncBar();
     } else {
@@ -409,6 +548,8 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 
   function stopAndClose() {
+    runToken += 1;
+    stopTinyAudio();
     window.speechSynthesis.cancel();
     state = 'idle';
     clearHighlight();
@@ -431,7 +572,7 @@ chrome.commands.onCommand.addListener(async (command) => {
     await loadSettings();
     const selected = window.getSelection()?.toString().trim();
     if (!selected) return startPage();
-    items = selected.split(/\\n+/).filter(Boolean).map((text) => ({ text, el: null }));
+    items = splitIntoNaturalSentences(selected).map((text) => ({ text, el: null }));
     currentIndex = 0;
     ensureBar();
     speakCurrent();
@@ -465,7 +606,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   <body>
     <header>
       <h1>Cadence</h1>
-      <span class="sub">Free Read Aloud</span>
+      <span class="sub">TinyTTS · Free</span>
     </header>
 
     <div class="actions">
@@ -474,7 +615,25 @@ chrome.commands.onCommand.addListener(async (command) => {
     </div>
 
     <div class="field">
-      <label for="voice">Voice (natural ranked first)</label>
+      <label>Voice engine</label>
+      <div class="seg" role="group" aria-label="Voice engine">
+        <button id="engine-tiny" type="button" class="seg-btn active">TinyTTS</button>
+        <button id="engine-browser" type="button" class="seg-btn">Browser</button>
+      </div>
+    </div>
+
+    <div class="field" id="tiny-wrap">
+      <label for="tiny-speaker">TinyTTS speaker (44.1 kHz)</label>
+      <select id="tiny-speaker">
+        <option value="FEMALE">TinyTTS Female</option>
+        <option value="MALE">TinyTTS Male</option>
+      </select>
+      <input id="tiny-url" type="url" placeholder="TinyTTS /api/tts endpoint" />
+      <p class="hint">Plays inline on any webpage via /api/tts with automatic Browser fallback.</p>
+    </div>
+
+    <div class="field hidden" id="browser-wrap">
+      <label for="voice">Browser voice (natural ranked first)</label>
       <select id="voice"></select>
     </div>
 
@@ -486,12 +645,12 @@ chrome.commands.onCommand.addListener(async (command) => {
       <input id="rate" type="range" min="0.5" max="3" step="0.05" />
     </div>
 
-    <div class="field">
+    <div class="field" id="pitch-wrap">
       <div class="row">
-        <label for="pitch">Pitch</label>
-        <span id="pitch-val" class="mono">1.0</span>
+        <label for="pitch">Pitch (Browser mode)</label>
+        <span id="pitch-val" class="mono">0.98</span>
       </div>
-      <input id="pitch" type="range" min="0.7" max="1.3" step="0.05" />
+      <input id="pitch" type="range" min="0.7" max="1.3" step="0.02" />
     </div>
 
     <div class="field">
@@ -554,7 +713,7 @@ h1 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 button {
   height: 36px;
@@ -594,7 +753,8 @@ label {
   margin-bottom: 4px;
 }
 select,
-input[type="range"] {
+input[type="range"],
+input[type="url"] {
   width: 100%;
 }
 select {
@@ -606,9 +766,17 @@ select {
   color: #f1f5f9;
   font-size: 12px;
 }
-input[type="range"] {
-  accent-color: #3b82f6;
+input[type="url"] {
+  height: 30px;
+  margin-top: 6px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #111827;
+  color: #f1f5f9;
+  font-size: 11px;
 }
+input[type="range"],
 input[type="checkbox"] {
   accent-color: #3b82f6;
 }
@@ -625,6 +793,38 @@ input[type="checkbox"] {
   margin: 12px 0 14px;
   font-size: 12px;
   color: #cbd5e1;
+}
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #111827;
+  border: 1px solid #1e293b;
+}
+.seg-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+}
+.seg-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+.hint {
+  margin: 4px 0 0;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+.hidden {
+  display: none;
 }
 footer {
   display: flex;
@@ -643,15 +843,19 @@ footer {
   color: #60a5fa;
   font-size: 11px;
 }
-.link-btn:hover {
-  background: transparent;
-  text-decoration: underline;
-}
 `;
 
   const popupJs = `const DEFAULT_CONFIG = ${JSON.stringify(defaultConfig, null, 2)};
 const NATURAL_RE = /natural|neural|multilingual|online|aria|jenny|guy|ava|andrew|emma|brian|sonia|ryan|libby|clara/i;
+const ENHANCED_RE = /enhanced|premium|google uk english female|google us english|google|samantha|daniel|moira|tessa|karen/i;
+const ROBOTIC_RE = /microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|espeak|festival|compact|zarvox|fred|albert|ralph|bruce/i;
 
+const engineTinyBtn = document.getElementById('engine-tiny');
+const engineBrowserBtn = document.getElementById('engine-browser');
+const tinyWrap = document.getElementById('tiny-wrap');
+const browserWrap = document.getElementById('browser-wrap');
+const tinySpeakerEl = document.getElementById('tiny-speaker');
+const tinyUrlEl = document.getElementById('tiny-url');
 const voiceEl = document.getElementById('voice');
 const rateEl = document.getElementById('rate');
 const rateVal = document.getElementById('rate-val');
@@ -666,13 +870,26 @@ function formatRate(val) {
   return Number(val).toFixed(2).replace(/\\.00$/, '') + '×';
 }
 
+function voiceScore(v) {
+  const s = v.name + ' ' + v.voiceURI;
+  if (ROBOTIC_RE.test(s)) return 1;
+  if (NATURAL_RE.test(s)) return 120;
+  if (/google uk english female/i.test(s)) return 95;
+  if (ENHANCED_RE.test(s)) return 75;
+  return 20;
+}
+
+function syncEngineUI() {
+  const isTiny = current.engineMode === 'tinytts';
+  engineTinyBtn.classList.toggle('active', isTiny);
+  engineBrowserBtn.classList.toggle('active', !isTiny);
+  tinyWrap.classList.toggle('hidden', !isTiny);
+  browserWrap.classList.toggle('hidden', isTiny);
+}
+
 function populateVoices() {
   const raw = window.speechSynthesis.getVoices() || [];
-  const sorted = raw.slice().sort((a, b) => {
-    const sa = NATURAL_RE.test(a.name) ? 10 : 0;
-    const sb = NATURAL_RE.test(b.name) ? 10 : 0;
-    return sb - sa || a.name.localeCompare(b.name);
-  });
+  const sorted = raw.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
   voiceEl.innerHTML = '';
   sorted.forEach((v) => {
     const opt = document.createElement('option');
@@ -703,17 +920,30 @@ function save(partial) {
 
 chrome.storage.sync.get(DEFAULT_CONFIG, (saved) => {
   current = { ...DEFAULT_CONFIG, ...saved };
+  tinySpeakerEl.value = current.tinySpeaker || 'FEMALE';
+  tinyUrlEl.value = current.tinyApiUrl || '';
   rateEl.value = current.rate;
   rateVal.textContent = formatRate(current.rate);
   pitchEl.value = current.pitch;
   pitchVal.textContent = Number(current.pitch).toFixed(2).replace(/\\.00$/, '');
   highlightEl.value = current.highlightColor;
   autoScrollEl.checked = Boolean(current.autoScroll);
+  syncEngineUI();
   populateVoices();
 });
 
 window.speechSynthesis.addEventListener('voiceschanged', populateVoices);
 
+engineTinyBtn.addEventListener('click', () => {
+  save({ engineMode: 'tinytts' });
+  syncEngineUI();
+});
+engineBrowserBtn.addEventListener('click', () => {
+  save({ engineMode: 'browser' });
+  syncEngineUI();
+});
+tinySpeakerEl.addEventListener('change', () => save({ tinySpeaker: tinySpeakerEl.value }));
+tinyUrlEl.addEventListener('change', () => save({ tinyApiUrl: tinyUrlEl.value.trim() }));
 voiceEl.addEventListener('change', () => save({ voiceURI: voiceEl.value }));
 rateEl.addEventListener('input', () => {
   rateVal.textContent = formatRate(rateEl.value);
@@ -736,9 +966,31 @@ document.getElementById('read-selection').addEventListener('click', () => {
   window.close();
 });
 
-document.getElementById('test-voice').addEventListener('click', () => {
+document.getElementById('test-voice').addEventListener('click', async () => {
+  if (current.engineMode === 'tinytts' && (current.tinyApiUrl || '').trim()) {
+    try {
+      const res = await fetch(current.tinyApiUrl.trim(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'The difference lives in tiny pauses and clear pacing.',
+          speaker: current.tinySpeaker || 'FEMALE',
+          speed: Number(current.rate) || 1.0,
+        }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+      return;
+    } catch {
+      // Fallback to browser voice preview
+    }
+  }
   window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance('Hello! This is your selected Cadence reading voice.');
+  const u = new SpeechSynthesisUtterance('The difference lives in tiny pauses and clear pacing.');
   const match = window.speechSynthesis.getVoices().find((v) => v.voiceURI === current.voiceURI);
   if (match) u.voice = match;
   u.rate = current.rate;
@@ -747,27 +999,17 @@ document.getElementById('test-voice').addEventListener('click', () => {
 });
 `;
 
-  const readmeMd = `# Cadence — Free Read Aloud Chrome Extension
+  const readmeMd = `# Cadence - Free Read Aloud Chrome Extension
 
-A lightweight, completely free Manifest V3 Chrome extension inspired by Microsoft Read Aloud. Uses your browser's built-in natural and neural voices—no API keys, no accounts, and no subscriptions.
+Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU dictionary) streamed inline via \`/api/tts\`, plus offline **Browser** voice fallback.
 
 ## Quick Install (Chrome, Edge, Brave, Arc)
 
 1. Unzip this folder somewhere permanent (for example, \`Documents/cadence-extension\`).
 2. Open \`chrome://extensions\` in your browser address bar.
 3. Toggle **Developer mode** ON (top-right corner).
-4. Click **Load unpacked** and select the unzipped folder.
+4. Click **Load unpacked** and select the extracted folder that directly contains \`manifest.json\`.
 5. Pin **Cadence** to your toolbar and press **Alt+Shift+R** on any article to listen.
-
-## Features Included
-
-- Natural & neural browser voice ranking
-- Live speed control from 0.5× to 3.0×
-- Pitch tuning and highlight color selection
-- Floating webpage toolbar with previous / next / pause / speed controls
-- Right-click context menu ("Read selected text aloud")
-- Keyboard shortcut (\`Alt+Shift+R\`)
-- Synced preferences via \`chrome.storage.sync\`
 `;
 
   return [
@@ -786,37 +1028,37 @@ A lightweight, completely free Manifest V3 Chrome extension inspired by Microsof
     {
       path: 'content.js',
       language: 'javascript',
-      description: 'Extracts page prose, injects the floating toolbar, and drives speech playback.',
+      description: 'Extracts sentences, plays TinyTTS inline via /api/tts, and falls back to Browser voices.',
       content: contentJs,
     },
     {
       path: 'content.css',
       language: 'css',
-      description: 'Styles the floating Read Aloud bar and subtle block highlight colors.',
+      description: 'Dark-mode floating Read Aloud bar and highlight styles.',
       content: contentCss,
     },
     {
       path: 'popup.html',
       language: 'html',
-      description: 'Compact toolbar popup markup for starting playback and tweaking defaults.',
+      description: 'Toolbar popup with TinyTTS / Browser switch, speaker picker, and speed controls.',
       content: popupHtml,
     },
     {
       path: 'popup.css',
       language: 'css',
-      description: 'Clean styling for the extension toolbar popup.',
+      description: 'Dark-mode styling for the extension popup.',
       content: popupCss,
     },
     {
       path: 'popup.js',
       language: 'javascript',
-      description: 'Handles voice ranking, speed/pitch controls, and storage sync in the popup.',
+      description: 'Handles TinyTTS speaker switching, Browser voice ranking, and chrome.storage.sync.',
       content: popupJs,
     },
     {
       path: 'README.md',
       language: 'markdown',
-      description: 'Four-step install instructions for loading the unpacked extension.',
+      description: 'Quick install instructions for loading the unpacked extension.',
       content: readmeMd,
     },
   ];
@@ -848,7 +1090,6 @@ function generateIconBlob(size: number): Promise<Blob> {
     ctx.closePath();
     ctx.fill();
 
-    // Minimalist three-bar sound cadence glyph
     ctx.fillStyle = '#FFFFFF';
     const barW = Math.max(2, Math.round(size * 0.12));
     const gap = Math.max(2, Math.round(size * 0.1));
@@ -885,9 +1126,6 @@ function generateIconBlob(size: number): Promise<Blob> {
 export async function downloadExtensionZip(settings: ReaderSettings): Promise<void> {
   const zip = new JSZip();
 
-  // Place manifest.json and all extension files directly at the ZIP root so
-  // extracting into any folder (e.g. Downloads/New Folder) works immediately
-  // with Chrome's "Load unpacked" picker.
   const files = buildExtensionFiles(settings);
   files.forEach((file) => {
     zip.file(file.path, file.content);

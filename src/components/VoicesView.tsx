@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Check, Play, Search, Square, Star } from 'lucide-react';
-import type { ReaderSettings, VoiceInfo } from '../types';
+import type { ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
+import { TINY_VOICES } from '../types';
 
 interface VoicesViewProps {
   voices: VoiceInfo[];
   settings: ReaderSettings;
   previewingVoiceURI: string | null;
+  onSelectTinyVoice: (speaker: TinySpeaker) => void;
+  onPreviewTinyVoice: (speaker: TinySpeaker, sampleText?: string) => void;
   onSelectVoice: (voiceURI: string) => void;
   onToggleFavorite: (voiceURI: string) => void;
   onPreviewVoice: (voiceURI: string, sampleText?: string) => void;
@@ -19,6 +22,8 @@ export function VoicesView({
   voices,
   settings,
   previewingVoiceURI,
+  onSelectTinyVoice,
+  onPreviewTinyVoice,
   onSelectVoice,
   onToggleFavorite,
   onPreviewVoice,
@@ -29,7 +34,7 @@ export function VoicesView({
   const [qualityFilter, setQualityFilter] = useState<QualityFilter>('all');
   const [langFilter, setLangFilter] = useState<string>('all');
   const [testPhrase, setTestPhrase] = useState(
-    'Natural pacing makes even long technical articles calm and effortless to listen to.'
+    'The difference lives in tiny pauses after commas and clear, natural pacing.'
   );
 
   const languages = useMemo(() => {
@@ -75,23 +80,23 @@ export function VoicesView({
   );
 
   return (
-    <div className="max-w-[1280px] mx-auto px-6 py-8 space-y-8">
+    <div className="max-w-[1280px] mx-auto px-6 py-8 space-y-10">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-[clamp(1.75rem,3vw,2.25rem)] font-bold tracking-tight text-slate-950 dark:text-white leading-tight">
-            Free Natural Voices
+            Free Voices
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Every voice below comes straight from your browser and operating system at zero cost. Natural and Enhanced voices are automatically ranked first.
+            TinyTTS (1.6M params, 44.1 kHz, full CMU dictionary) runs on the server with zero browser download, and Browser voices stay available offline.
           </p>
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-          {voices.length} detected · {recommendedCount} natural or enhanced
+          {TINY_VOICES.length} TinyTTS · {voices.length} browser ({recommendedCount} enhanced)
         </div>
       </div>
 
-      {/* Preview Phrase & Speed Strip */}
+      {/* Shared Preview Phrase & Speed Strip */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-6 items-end">
         <div>
           <label
@@ -128,162 +133,62 @@ export function VoicesView({
         </div>
       </div>
 
-      {/* Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg self-start">
-          {(
-            [
-              { id: 'all', label: 'All voices' },
-              { id: 'recommended', label: 'Natural & enhanced' },
-              { id: 'favorites', label: `Favorites (${settings.favoriteVoiceURIs.length})` },
-            ] as Array<{ id: QualityFilter; label: string }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setQualityFilter(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                qualityFilter === tab.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* TinyTTS Section */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
+            TinyTTS Voices (Default)
+          </h2>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            1.6M params · 44.1 kHz · CMU dictionary (pronounces “lives” properly as /lɪvz/)
+          </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative flex-1 sm:w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search voice or language..."
-              className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-            />
-          </div>
-          <select
-            aria-label="Filter by language"
-            value={langFilter}
-            onChange={(e) => setLangFilter(e.target.value)}
-            className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 cursor-pointer"
-          >
-            <option value="all">All languages</option>
-            {languages.map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Clean Single-Elevation Voice Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        {filteredVoices.length === 0 ? (
-          <div className="px-6 py-12 text-center space-y-2">
-            <div className="text-sm font-medium text-slate-900 dark:text-white">
-              {voices.length === 0
-                ? 'No system voices detected yet'
-                : 'No voices match these filters'}
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {voices.length === 0
-                ? 'Open this app in Chrome, Edge, or Safari to load your device’s free speech voices.'
-                : 'Try clearing the search box or switching to All voices.'}
-            </p>
-            {voices.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  setQualityFilter('all');
-                  setLangFilter('all');
-                }}
-                className="mt-2 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-              >
-                Reset filters
-              </button>
-            )}
-          </div>
-        ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 text-xs font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-4">Voice</th>
-                  <th className="py-3 px-4">Language</th>
-                  <th className="py-3 px-4">Tier</th>
-                  <th className="py-3 px-4">Playback</th>
+                  <th className="py-3 px-4">Accent</th>
+                  <th className="py-3 px-4">Details</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                {filteredVoices.map((info) => {
-                  const isSelected = settings.voiceURI === info.voice.voiceURI;
-                  const isPreviewing = previewingVoiceURI === info.voice.voiceURI;
-                  const isFav = settings.favoriteVoiceURIs.includes(info.voice.voiceURI);
+                {TINY_VOICES.map((tv) => {
+                  const isSelected =
+                    settings.engineMode === 'tinytts' && settings.tinySpeaker === tv.id;
+                  const isPreviewing = previewingVoiceURI === `tiny:${tv.id}`;
 
                   return (
                     <tr
-                      key={info.voice.voiceURI}
+                      key={tv.id}
                       className={`transition-colors ${
                         isSelected
                           ? 'bg-blue-50/60 dark:bg-blue-950/30'
                           : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">
-                          {info.cleanName}
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[300px]">
-                          {info.name}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {info.localeLabel}{' '}
-                        <span className="text-slate-400 font-mono">{info.lang}</span>
-                      </td>
-                      <td className="py-3 px-4 text-xs whitespace-nowrap">
-                        <span
-                          className={
-                            info.quality === 'natural'
-                              ? 'font-medium text-blue-700 dark:text-blue-400'
-                              : info.quality === 'enhanced'
-                              ? 'font-medium text-slate-800 dark:text-slate-200'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }
-                        >
-                          {info.qualityLabel}
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {tv.name}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {info.isLocal ? 'Offline' : 'Online'}
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {tv.accent}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400">
+                        {tv.description}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => onToggleFavorite(info.voice.voiceURI)}
-                            aria-label={isFav ? 'Remove from favorites' : 'Save to favorites'}
-                            className={`w-8 h-8 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
-                              isFav
-                                ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-                                : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <Star className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-                          </button>
-
-                          <button
-                            type="button"
                             onClick={() =>
                               isPreviewing
                                 ? onStopPreview()
-                                : onPreviewVoice(info.voice.voiceURI, testPhrase)
+                                : onPreviewTinyVoice(tv.id, testPhrase)
                             }
                             className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
                           >
@@ -302,7 +207,7 @@ export function VoicesView({
 
                           <button
                             type="button"
-                            onClick={() => onSelectVoice(info.voice.voiceURI)}
+                            onClick={() => onSelectTinyVoice(tv.id)}
                             className={`h-8 px-3 inline-flex items-center gap-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-blue-600 text-white'
@@ -320,34 +225,213 @@ export function VoicesView({
               </tbody>
             </table>
           </div>
-        )}
-      </div>
+        </div>
+      </section>
 
-      {/* Helpful free natural voice unlock guide */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
-        <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Microsoft Edge (Best Free Voices)
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Cadence works identically in Microsoft Edge, which exposes 300+ free Microsoft Online (Natural) neural voices like Aria, Jenny, Guy, and Sonia straight through the Web Speech API.
-          </p>
+      {/* Instant Browser & OS Voices Section */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
+            Browser & OS Voices (Offline)
+          </h2>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            Robotic legacy voices automatically ranked last
+          </div>
         </div>
-        <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            macOS Enhanced & Premium Voices
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Open System Settings → Accessibility → Spoken Content → System Voice → Manage Voices to download free high-quality Enhanced voices such as Samantha, Daniel, or Ava.
-          </p>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg self-start">
+            {(
+              [
+                { id: 'all', label: 'All voices' },
+                { id: 'recommended', label: 'Natural & enhanced' },
+                { id: 'favorites', label: `Favorites (${settings.favoriteVoiceURIs.length})` },
+              ] as Array<{ id: QualityFilter; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setQualityFilter(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  qualityFilter === tab.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search voice or language..."
+                className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <select
+              aria-label="Filter by language"
+              value={langFilter}
+              onChange={(e) => setLangFilter(e.target.value)}
+              className="h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 cursor-pointer"
+            >
+              <option value="all">All languages</option>
+              {languages.map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Windows 11 Natural Voices
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Open Settings → Accessibility → Narrator → Add natural voices. Once downloaded, they run offline on your machine and appear automatically inside Chrome and Edge.
-          </p>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          {filteredVoices.length === 0 ? (
+            <div className="px-6 py-12 text-center space-y-2">
+              <div className="text-sm font-medium text-slate-900 dark:text-white">
+                {voices.length === 0
+                  ? 'No system voices detected yet'
+                  : 'No voices match these filters'}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {voices.length === 0
+                  ? 'Use TinyTTS voices above, or open in Chrome, Edge, or Safari for OS voices.'
+                  : 'Try clearing the search box or switching to All voices.'}
+              </p>
+              {voices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setQualityFilter('all');
+                    setLangFilter('all');
+                  }}
+                  className="mt-2 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-4">Voice</th>
+                    <th className="py-3 px-4">Language</th>
+                    <th className="py-3 px-4">Tier</th>
+                    <th className="py-3 px-4">Playback</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+                  {filteredVoices.map((info) => {
+                    const isSelected =
+                      settings.engineMode === 'browser' &&
+                      settings.voiceURI === info.voice.voiceURI;
+                    const isPreviewing = previewingVoiceURI === info.voice.voiceURI;
+                    const isFav = settings.favoriteVoiceURIs.includes(info.voice.voiceURI);
+
+                    return (
+                      <tr
+                        key={info.voice.voiceURI}
+                        className={`transition-colors ${
+                          isSelected
+                            ? 'bg-blue-50/60 dark:bg-blue-950/30'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {info.cleanName}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[300px]">
+                            {info.name}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {info.localeLabel}{' '}
+                          <span className="text-slate-400 font-mono">{info.lang}</span>
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          <span
+                            className={
+                              info.quality === 'natural'
+                                ? 'font-medium text-blue-700 dark:text-blue-400'
+                                : info.quality === 'enhanced'
+                                ? 'font-medium text-slate-800 dark:text-slate-200'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }
+                          >
+                            {info.qualityLabel}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          {info.isLocal ? 'Offline' : 'Online'}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onToggleFavorite(info.voice.voiceURI)}
+                              aria-label={isFav ? 'Remove from favorites' : 'Save to favorites'}
+                              className={`w-8 h-8 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                isFav
+                                  ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                                  : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Star className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isPreviewing
+                                  ? onStopPreview()
+                                  : onPreviewVoice(info.voice.voiceURI, testPhrase)
+                              }
+                              className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
+                            >
+                              {isPreviewing ? (
+                                <>
+                                  <Square className="w-3 h-3 fill-current" />
+                                  <span>Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Test</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => onSelectVoice(info.voice.voiceURI)}
+                              className={`h-8 px-3 inline-flex items-center gap-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5" />}
+                              <span>{isSelected ? 'Selected' : 'Use'}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
     </div>

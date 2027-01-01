@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileText,
+  Loader2,
   Moon,
   Pause,
   Play,
@@ -18,8 +19,10 @@ import type {
   ReaderSettings,
   SampleDocument,
   SentenceSpan,
+  TinySpeaker,
   VoiceInfo,
 } from '../types';
+import { TINY_VOICES } from '../types';
 import type { PlaybackStatus } from '../hooks/useSpeechEngine';
 import {
   HIGHLIGHT_THEMES,
@@ -45,6 +48,7 @@ interface ReaderViewProps {
   currentWordIndex: number;
   error: string | null;
   isSupported: boolean;
+  isSynthesizing: boolean;
   onTogglePlayPause: () => void;
   onPlayFromSentence: (index: number) => void;
   onStop: () => void;
@@ -75,6 +79,7 @@ export function ReaderView({
   currentWordIndex,
   error,
   isSupported,
+  isSynthesizing,
   onTogglePlayPause,
   onPlayFromSentence,
   onStop,
@@ -116,7 +121,6 @@ export function ReaderView({
   const remainingSeconds = Math.max(0, totalSeconds * (1 - progressFraction));
   const theme = HIGHLIGHT_THEMES[settings.highlightColor];
 
-  // Group sentences back into paragraphs for authentic editorial rendering
   const paragraphs = useMemo(() => {
     const map = new Map<number, SentenceSpan[]>();
     sentences.forEach((s) => {
@@ -130,7 +134,6 @@ export function ReaderView({
     return Array.from(map.values());
   }, [sentences]);
 
-  // Smooth auto-scroll keeping the active sentence comfortably framed
   useEffect(() => {
     if (status !== 'playing' || !settings.autoScroll) return;
     activeSentenceRef.current?.scrollIntoView({
@@ -156,17 +159,17 @@ export function ReaderView({
   };
 
   const formattedRate = `${settings.rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
+  const isTiny = settings.engineMode === 'tinytts';
 
   return (
     <div className="max-w-[1280px] mx-auto px-6 py-8">
-      {/* Intro Heading — tight, calm, zero fluff */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-[clamp(1.75rem,3vw,2.25rem)] font-bold tracking-tight text-slate-950 dark:text-white leading-tight [text-wrap:balance]">
             Natural Read Aloud for Chrome
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Listen to any article with built-in browser voices, live speed control, and word highlighting. Completely free, with no account or API key.
+            Ultra-lightweight TinyTTS (1.6M params, 44.1 kHz, CMU dictionary) plus built-in Browser voices—completely free with adjustable speeds.
           </p>
         </div>
 
@@ -193,10 +196,9 @@ export function ReaderView({
       {/* Main Docked Read Aloud Transport Bar */}
       <section
         aria-label="Playback controls"
-        className="sticky top-[72px] z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm"
+        className="sticky top-[72px] z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden"
       >
-        <div className="px-4 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-4">
-          {/* Transport Cluster */}
+        <div className="px-4 py-3 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -217,7 +219,12 @@ export function ReaderView({
               title={status === 'playing' ? 'Pause (Space)' : 'Play (Space)'}
               className="h-10 px-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-40 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {status === 'playing' ? (
+              {isSynthesizing && isTiny ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Synthesizing…</span>
+                </>
+              ) : status === 'playing' ? (
                 <>
                   <Pause className="w-4 h-4 fill-current" />
                   <span>Pause</span>
@@ -253,8 +260,7 @@ export function ReaderView({
             </button>
           </div>
 
-          {/* Progress & Remaining Time */}
-          <div className="flex-1 min-w-[160px] flex items-center gap-3">
+          <div className="flex-1 min-w-[140px] flex items-center gap-3">
             <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
               <div
                 className="h-full bg-blue-600 dark:bg-blue-500 transition-[width] duration-200"
@@ -263,39 +269,79 @@ export function ReaderView({
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap shrink-0">
               {sentences.length > 0
-                ? `${currentSentenceIndex + 1}/${sentences.length} · ${formatDuration(remainingSeconds)} left`
+                ? `${currentSentenceIndex + 1}/${sentences.length} · ${formatDuration(remainingSeconds)}`
                 : '0/0'}
             </div>
           </div>
 
-          {/* Voice + Speed + Settings */}
           <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
-            {/* Compact Voice Selector */}
+            {/* Engine Switch */}
+            <div className="inline-flex items-center h-9 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ engineMode: 'tinytts' }, true)}
+                className={`h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isTiny
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                TinyTTS
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ engineMode: 'browser' }, true)}
+                className={`h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  !isTiny
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Browser
+              </button>
+            </div>
+
             <label className="sr-only" htmlFor="quick-voice-select">
               Select reading voice
             </label>
             <div className="relative flex items-center">
               <Volume2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
-              <select
-                id="quick-voice-select"
-                value={settings.voiceURI}
-                onChange={(e) => onUpdateSettings({ voiceURI: e.target.value }, true)}
-                className="h-9 pl-8 pr-7 max-w-[210px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 cursor-pointer"
-              >
-                {voices.length === 0 ? (
-                  <option value="">System default voice</option>
-                ) : (
-                  voices.map((v) => (
-                    <option key={v.voice.voiceURI} value={v.voice.voiceURI}>
-                      {v.cleanName}
-                      {v.quality !== 'standard' ? ` (${v.qualityLabel})` : ''}
+              {isTiny ? (
+                <select
+                  id="quick-voice-select"
+                  value={settings.tinySpeaker}
+                  onChange={(e) =>
+                    onUpdateSettings({ tinySpeaker: e.target.value as TinySpeaker }, true)
+                  }
+                  className="h-9 pl-8 pr-6 max-w-[180px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {TINY_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} (44.1 kHz)
                     </option>
-                  ))
-                )}
-              </select>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  id="quick-voice-select"
+                  value={settings.voiceURI}
+                  onChange={(e) => onUpdateSettings({ voiceURI: e.target.value }, true)}
+                  className="h-9 pl-8 pr-6 max-w-[190px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {voices.length === 0 ? (
+                    <option value="">System default</option>
+                  ) : (
+                    voices.map((v) => (
+                      <option key={v.voice.voiceURI} value={v.voice.voiceURI}>
+                        {v.cleanName}
+                        {v.quality !== 'standard' ? ` (${v.qualityLabel})` : ''}
+                      </option>
+                    ))
+                  )}
+                </select>
+              )}
             </div>
 
-            {/* Quick Speed Stepper */}
             <div className="inline-flex items-center h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
               <button
                 type="button"
@@ -310,7 +356,7 @@ export function ReaderView({
               >
                 −
               </button>
-              <span className="px-2 min-w-[48px] text-center text-xs font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+              <span className="px-2 min-w-[46px] text-center text-xs font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
                 {formattedRate}
               </span>
               <button
@@ -328,7 +374,6 @@ export function ReaderView({
               </button>
             </div>
 
-            {/* Voice & Appearance Settings Toggle */}
             <button
               type="button"
               onClick={() => setShowSettings((prev) => !prev)}
@@ -345,10 +390,8 @@ export function ReaderView({
           </div>
         </div>
 
-        {/* Collapsible Voice & Display Preferences Drawer */}
         {showSettings && (
-          <div className="px-5 py-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 grid grid-cols-1 md:grid-cols-3 gap-6 rounded-b-xl">
-            {/* Speed Presets + Fine Slider */}
+          <div className="px-5 py-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-200">
                 <label htmlFor="fine-speed-slider">Reading speed</label>
@@ -389,11 +432,10 @@ export function ReaderView({
               </div>
             </div>
 
-            {/* Pitch & Pause Timing */}
             <div className="space-y-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-200">
-                  <label htmlFor="pitch-slider">Voice pitch</label>
+                  <label htmlFor="pitch-slider">Browser voice pitch</label>
                   <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                     {settings.pitch.toFixed(2)}
                   </span>
@@ -403,10 +445,10 @@ export function ReaderView({
                   type="range"
                   min={0.7}
                   max={1.3}
-                  step={0.05}
+                  step={0.02}
                   value={settings.pitch}
                   onChange={(e) =>
-                    onUpdateSettings({ pitch: Number(e.target.value) }, true)
+                    onUpdateSettings({ pitch: Number(e.target.value) }, !isTiny)
                   }
                   className="w-full cadence-range"
                 />
@@ -432,9 +474,18 @@ export function ReaderView({
                   className="w-full cadence-range"
                 />
               </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.smoothText}
+                  onChange={(e) => onUpdateSettings({ smoothText: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>Smooth abbreviations & symbols</span>
+              </label>
             </div>
 
-            {/* Highlight & Typography */}
             <div className="space-y-3.5">
               <div>
                 <div className="text-xs font-medium text-slate-700 dark:text-slate-200 mb-2">
@@ -520,18 +571,19 @@ export function ReaderView({
         )}
       </section>
 
-      {/* Error or Unsupported Notice */}
-      {(!isSupported || error) && (
+      {error && (
         <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200">
-          {!isSupported
-            ? 'Web Speech synthesis is unavailable in this browser. Open this page in Chrome, Edge, or Safari to hear natural voices.'
-            : error}
+          {error}
         </div>
       )}
 
-      {/* Main 2-column reading workspace */}
+      {!isSupported && !isTiny && (
+        <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200">
+          Browser speech synthesis is unavailable here. Switch to TinyTTS for instant playback.
+        </div>
+      )}
+
       <div className="mt-8 grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-8 items-start">
-        {/* Left Sidebar: Sample Library & Custom Text */}
         <aside aria-label="Reading library" className="space-y-5">
           <div>
             <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
@@ -605,7 +657,6 @@ export function ReaderView({
             </div>
           </div>
 
-          {/* Local Text/Markdown File Import */}
           <div>
             <input
               ref={fileInputRef}
@@ -624,7 +675,6 @@ export function ReaderView({
             </button>
           </div>
 
-          {/* Keyboard Shortcuts Reference */}
           <div className="pt-2 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
             <div className="font-semibold text-slate-700 dark:text-slate-300">
               Shortcuts
@@ -648,7 +698,6 @@ export function ReaderView({
           </div>
         </aside>
 
-        {/* Right Editorial Reading Surface */}
         <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-6 sm:px-12 py-10">
           {isCustomActive && isEditingCustom ? (
             <div className="max-w-[68ch] space-y-4">
@@ -682,7 +731,6 @@ export function ReaderView({
             </div>
           ) : (
             <div className="max-w-[68ch]">
-              {/* Unboxed Editorial Header */}
               <header className="pb-6 mb-7 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
@@ -720,7 +768,6 @@ export function ReaderView({
                 </p>
               </header>
 
-              {/* Interactive Paragraphs with Synchronized Highlighting */}
               <div
                 className={`space-y-6 text-slate-800 dark:text-slate-200 leading-[1.78] ${
                   settings.readerFont === 'serif' ? 'font-serif' : 'font-sans'
@@ -793,7 +840,6 @@ export function ReaderView({
                 )}
               </div>
 
-              {/* Subtle bottom text-size adjuster */}
               <div className="mt-10 pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Reading comfort</span>
                 <div className="flex items-center gap-3">

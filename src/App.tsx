@@ -15,12 +15,19 @@ import { VoicesView } from './components/VoicesView';
 import { ExtensionView } from './components/ExtensionView';
 import { InstallView } from './components/InstallView';
 
-const STORAGE_KEY = 'cadence_reader_settings_v2';
-const LEGACY_STORAGE_KEY = 'cadence_reader_settings_v1';
+const STORAGE_KEY = 'cadence_reader_settings_v4';
+const LEGACY_STORAGE_KEYS = [
+  'cadence_reader_settings_v3',
+  'cadence_reader_settings_v2',
+  'cadence_reader_settings_v1',
+];
 
 const DEFAULT_SETTINGS: ReaderSettings = {
+  engineMode: 'tinytts',
+  tinySpeaker: 'FEMALE',
+  smoothText: true,
   rate: 1.0,
-  pitch: 1.0,
+  pitch: 0.98,
   volume: 1.0,
   voiceURI: '',
   highlightMode: 'sentence-and-word',
@@ -42,22 +49,33 @@ function loadSavedSettings(): ReaderSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        engineMode: parsed.engineMode === 'browser' ? 'browser' : 'tinytts',
+        tinySpeaker: parsed.tinySpeaker === 'MALE' ? 'MALE' : 'FEMALE',
         favoriteVoiceURIs: Array.isArray(parsed.favoriteVoiceURIs)
           ? parsed.favoriteVoiceURIs
           : [],
       };
     }
-    const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy) {
-      const parsed = JSON.parse(legacy) as Partial<ReaderSettings>;
-      return {
-        ...DEFAULT_SETTINGS,
-        ...parsed,
-        darkMode: true,
-        favoriteVoiceURIs: Array.isArray(parsed.favoriteVoiceURIs)
-          ? parsed.favoriteVoiceURIs
-          : [],
-      };
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const legacy = window.localStorage.getItem(legacyKey);
+      if (legacy) {
+        const parsed = JSON.parse(legacy) as Partial<ReaderSettings>;
+        return {
+          ...DEFAULT_SETTINGS,
+          rate: typeof parsed.rate === 'number' ? parsed.rate : 1.0,
+          pitch: typeof parsed.pitch === 'number' ? parsed.pitch : 0.98,
+          voiceURI: typeof parsed.voiceURI === 'string' ? parsed.voiceURI : '',
+          highlightMode: parsed.highlightMode || 'sentence-and-word',
+          highlightColor: parsed.highlightColor || 'amber',
+          autoScroll: typeof parsed.autoScroll === 'boolean' ? parsed.autoScroll : true,
+          readerFont: parsed.readerFont === 'sans' ? 'sans' : 'serif',
+          fontSize: typeof parsed.fontSize === 'number' ? parsed.fontSize : 18,
+          darkMode: true,
+          favoriteVoiceURIs: Array.isArray(parsed.favoriteVoiceURIs)
+            ? parsed.favoriteVoiceURIs
+            : [],
+        };
+      }
     }
     return DEFAULT_SETTINGS;
   } catch {
@@ -71,17 +89,15 @@ export default function App() {
   const [activeDocId, setActiveDocId] = useState<string>(SAMPLE_DOCUMENTS[0].id);
   const [customTitle, setCustomTitle] = useState<string>('My Pasted Text');
   const [customText, setCustomText] = useState<string>(
-    'Paste any article, email, newsletter, or study notes here to hear it read aloud with natural voices and live word highlighting.'
+    'Paste any article, email, newsletter, or study notes here to hear it read aloud with TinyTTS and live word highlighting.'
   );
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Sync dark mode class on root <html> for Tailwind v4 @custom-variant dark
   useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.darkMode);
   }, [settings.darkMode]);
 
-  // Persist user preferences in localStorage
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
@@ -112,7 +128,6 @@ export default function App() {
     (partial: Partial<ReaderSettings>, restartSpeech = false) => {
       setSettings((prev) => ({ ...prev, ...partial }));
       if (restartSpeech) {
-        // Defer slightly so React commits updated settings ref before restarting utterance
         window.setTimeout(() => engine.restartIfPlaying(), 30);
       }
     },
@@ -151,7 +166,6 @@ export default function App() {
     }
   }, [isDownloading, settings, showToast]);
 
-  // Keyboard shortcuts active when not typing inside an input/textarea/select
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -227,6 +241,7 @@ export default function App() {
             currentWordIndex={engine.currentWordIndex}
             error={engine.error}
             isSupported={engine.isSupported}
+            isSynthesizing={engine.isSynthesizing}
             onTogglePlayPause={engine.togglePlayPause}
             onPlayFromSentence={engine.playFromSentence}
             onStop={engine.stop}
@@ -240,9 +255,14 @@ export default function App() {
             voices={engine.voices}
             settings={settings}
             previewingVoiceURI={engine.previewingVoiceURI}
+            onSelectTinyVoice={(tinySpeaker) => {
+              handleUpdateSettings({ engineMode: 'tinytts', tinySpeaker }, true);
+              showToast(`TinyTTS ${tinySpeaker === 'MALE' ? 'Male' : 'Female'} selected`);
+            }}
+            onPreviewTinyVoice={engine.previewTinyVoice}
             onSelectVoice={(voiceURI) => {
-              handleUpdateSettings({ voiceURI }, true);
-              showToast('Default voice updated');
+              handleUpdateSettings({ engineMode: 'browser', voiceURI }, true);
+              showToast('Browser voice selected');
             }}
             onToggleFavorite={handleToggleFavorite}
             onPreviewVoice={engine.previewVoice}
@@ -256,7 +276,11 @@ export default function App() {
             settings={settings}
             voices={engine.voices}
             onUpdateSettings={handleUpdateSettings}
-            onPreviewVoice={engine.previewVoice}
+            onPreviewVoice={(voiceURI) =>
+              settings.engineMode === 'tinytts'
+                ? engine.previewTinyVoice(settings.tinySpeaker)
+                : engine.previewVoice(voiceURI)
+            }
             onDownload={handleDownloadExtension}
             isDownloading={isDownloading}
             onJumpToReaderAndPlay={() => {
@@ -276,7 +300,7 @@ export default function App() {
 
       <footer className="mt-12 border-t border-slate-200 dark:border-slate-800 py-6">
         <div className="max-w-[1280px] mx-auto px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>Cadence — Free Web Speech Read Aloud & Chrome Extension Builder</span>
+          <span>Cadence — Free TinyTTS Read Aloud & Chrome Extension Builder</span>
           <button
             type="button"
             onClick={() => setActiveTab('install')}
@@ -287,7 +311,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Subtle transient confirmation toast */}
       {toastMessage && (
         <div
           role="status"
