@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download, Play, Pause, SkipBack, SkipForward, X } from 'lucide-react';
-import type { HighlightColor, ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
+import type { HighlightColor, HighlightMode, ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
 import { TINY_VOICES } from '../types';
 import { buildExtensionFiles } from '../utils/extensionGenerator';
 import { HIGHLIGHT_THEMES } from '../utils/speechUtils';
@@ -212,38 +212,72 @@ export function ExtensionView({
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="popup-preview-color"
-                className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-              >
-                Highlight color
-              </label>
-              <select
-                id="popup-preview-color"
-                value={settings.highlightColor}
-                onChange={(e) =>
-                  onUpdateSettings({ highlightColor: e.target.value as HighlightColor })
-                }
-                className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              >
-                {(Object.keys(HIGHLIGHT_THEMES) as HighlightColor[]).map((c) => (
-                  <option key={c} value={c}>
-                    {HIGHLIGHT_THEMES[c].label}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label
+                  htmlFor="popup-preview-mode"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Highlighter style
+                </label>
+                <select
+                  id="popup-preview-mode"
+                  value={settings.highlightMode}
+                  onChange={(e) =>
+                    onUpdateSettings({ highlightMode: e.target.value as HighlightMode })
+                  }
+                  className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="sentence-and-word">Sentence &amp; Word</option>
+                  <option value="sentence">Sentence only</option>
+                  <option value="word">Word only</option>
+                  <option value="underline">Underline</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="popup-preview-color"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Highlight color
+                </label>
+                <select
+                  id="popup-preview-color"
+                  value={settings.highlightColor}
+                  onChange={(e) =>
+                    onUpdateSettings({ highlightColor: e.target.value as HighlightColor })
+                  }
+                  className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                >
+                  {(Object.keys(HIGHLIGHT_THEMES) as HighlightColor[]).map((c) => (
+                    <option key={c} value={c}>
+                      {HIGHLIGHT_THEMES[c].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-0.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.autoScroll}
-                onChange={(e) => onUpdateSettings({ autoScroll: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span>Auto-scroll while reading</span>
-            </label>
+            <div className="space-y-2 pt-0.5">
+              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked
+                  readOnly
+                  className="rounded border-slate-300 text-blue-600"
+                />
+                <span>Click any paragraph to read from there</span>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.autoScroll}
+                  onChange={(e) => onUpdateSettings({ autoScroll: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-600"
+                />
+                <span>Auto-scroll while reading</span>
+              </label>
+            </div>
 
             <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
               <span>Shortcut: Alt+Shift+R</span>
@@ -313,6 +347,9 @@ export function ExtensionView({
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
+                <span className="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600/25 text-blue-300 ring-1 ring-inset ring-blue-400/40">
+                  Click
+                </span>
                 <span className="px-1.5 text-xs font-mono tabular-nums text-slate-200">
                   {formattedRate}
                 </span>
@@ -329,16 +366,32 @@ export function ExtensionView({
 
               <div className="max-w-[54ch] mx-auto space-y-3 font-serif text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
                 <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                  Inline TinyTTS playback on any webpage
+                  Click-to-read &amp; live highlighting on any page
                 </h3>
-                <p>
-                  When you click Read full page with TinyTTS enabled, Cadence streams 44.1 kHz audio directly into the floating dark toolbar with no extra tabs.
+                <p className="rounded px-1.5 py-1 -mx-1.5 outline outline-1 outline-dashed outline-blue-400/50 bg-blue-500/5">
+                  Click any paragraph or sentence while Cadence is open to jump straight there and reread from that point.
                 </p>
                 <p>
                   <span
-                    className={`rounded px-1 py-0.5 text-slate-900 dark:text-slate-100 ${HIGHLIGHT_THEMES[settings.highlightColor].sentenceClass}`}
+                    className={`rounded px-1 py-0.5 text-slate-900 dark:text-slate-100 ${
+                      settings.highlightMode === 'sentence' || settings.highlightMode === 'sentence-and-word'
+                        ? HIGHLIGHT_THEMES[settings.highlightColor].sentenceClass
+                        : settings.highlightMode === 'underline'
+                          ? `underline underline-offset-4 decoration-2 ${HIGHLIGHT_THEMES[settings.highlightColor].underlineClass}`
+                          : ''
+                    }`}
                   >
-                    The active sentence stays highlighted and centered in view as you adjust reading speed from 0.5× to 3.0×.
+                    The active sentence stays{' '}
+                    <span
+                      className={
+                        settings.highlightMode === 'sentence-and-word' || settings.highlightMode === 'word'
+                          ? `rounded-[3px] px-[2px] ${HIGHLIGHT_THEMES[settings.highlightColor].wordClass}`
+                          : ''
+                      }
+                    >
+                      highlighted
+                    </span>{' '}
+                    word-by-word as you listen from 0.5× to 3.0×.
                   </span>
                 </p>
               </div>

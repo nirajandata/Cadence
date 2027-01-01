@@ -15,9 +15,10 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     pitch: Number(settings.pitch.toFixed(2)),
     volume: Number(settings.volume.toFixed(2)),
     voiceURI: settings.voiceURI || '',
-    highlightMode: settings.highlightMode,
-    highlightColor: settings.highlightColor,
+    highlightMode: settings.highlightMode || 'sentence-and-word',
+    highlightColor: settings.highlightColor || 'amber',
     autoScroll: settings.autoScroll,
+    clickToRead: true,
     pauseBetweenSentencesMs: settings.pauseBetweenSentencesMs,
   };
 
@@ -25,9 +26,9 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
-        'Microsoft Read Aloud-style webpage reader with TinyTTS (44.1 kHz, CMU dictionary), adjustable speeds, and offline Browser voice fallback.',
+        'Read Aloud webpage reader with TinyTTS, click-to-read paragraphs, sentence/word highlighting, and offline Browser voice fallback.',
       permissions: ['activeTab', 'scripting', 'storage', 'contextMenus'],
       action: {
         default_title: 'Cadence Read Aloud',
@@ -71,18 +72,26 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
 
   const backgroundJs = `// Cadence Read Aloud - Manifest V3 service worker
 const MENU_READ_SELECTION = 'cadence-read-selection';
+const MENU_READ_FROM_HERE = 'cadence-read-from-here';
 const MENU_READ_PAGE = 'cadence-read-page';
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: MENU_READ_SELECTION,
-    title: 'Read selected text aloud',
-    contexts: ['selection'],
-  });
-  chrome.contextMenus.create({
-    id: MENU_READ_PAGE,
-    title: 'Read this page aloud',
-    contexts: ['page'],
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_READ_FROM_HERE,
+      title: 'Read from this paragraph',
+      contexts: ['page', 'selection'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_READ_SELECTION,
+      title: 'Read selected text aloud',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_READ_PAGE,
+      title: 'Read this page aloud',
+      contexts: ['page'],
+    });
   });
 });
 
@@ -98,7 +107,9 @@ async function sendToTab(tabId, message) {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id) return;
-  if (info.menuItemId === MENU_READ_SELECTION) {
+  if (info.menuItemId === MENU_READ_FROM_HERE) {
+    sendToTab(tab.id, { type: 'CADENCE_READ_FROM_HERE' });
+  } else if (info.menuItemId === MENU_READ_SELECTION) {
     sendToTab(tab.id, { type: 'CADENCE_READ_SELECTION' });
   } else if (info.menuItemId === MENU_READ_PAGE) {
     sendToTab(tab.id, { type: 'CADENCE_READ_PAGE' });
@@ -178,6 +189,17 @@ chrome.commands.onCommand.addListener(async (command) => {
   font-size: 12px;
 }
 
+#cadence-bar button.cadence-toggle-on {
+  background: rgba(37, 99, 235, 0.28);
+  color: #93c5fd;
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
+}
+
+#cadence-bar button.cadence-toggle-on:hover {
+  background: rgba(37, 99, 235, 0.4);
+  color: #ffffff;
+}
+
 #cadence-bar .cadence-meta {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -186,29 +208,39 @@ chrome.commands.onCommand.addListener(async (command) => {
   white-space: nowrap;
 }
 
+/* Subtle click-to-read hover indicator when Cadence bar is open */
+.cadence-click-mode .cadence-readable-hover {
+  cursor: pointer !important;
+  outline: 1.5px dashed rgba(96, 165, 250, 0.65) !important;
+  outline-offset: 3px !important;
+  border-radius: 4px !important;
+  background-color: rgba(59, 130, 246, 0.08) !important;
+}
+
+/* Block-level fallback highlight (used when CSS Custom Highlight API is unavailable) */
 .cadence-active-block {
   border-radius: 4px;
-  transition: background-color 150ms ease;
+  transition: background-color 140ms ease;
 }
 
 .cadence-highlight-amber {
-  background-color: rgba(250, 204, 21, 0.32) !important;
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.32);
+  background-color: rgba(250, 204, 21, 0.28) !important;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.28);
 }
 
 .cadence-highlight-blue {
-  background-color: rgba(59, 130, 246, 0.28) !important;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
+  background-color: rgba(59, 130, 246, 0.24) !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24);
 }
 
 .cadence-highlight-mint {
-  background-color: rgba(16, 185, 129, 0.26) !important;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.26);
+  background-color: rgba(16, 185, 129, 0.22) !important;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
 }
 
 .cadence-highlight-lavender {
-  background-color: rgba(139, 92, 246, 0.28) !important;
-  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.28);
+  background-color: rgba(139, 92, 246, 0.24) !important;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.24);
 }
 `;
 
@@ -221,14 +253,56 @@ chrome.commands.onCommand.addListener(async (command) => {
   const NATURAL_RE = /natural|neural|multilingual|online|aria|jenny|guy|ava|andrew|emma|brian|sonia|ryan|libby|clara/i;
   const ENHANCED_RE = /enhanced|premium|google uk english female|google uk english|google us english|google|samantha|daniel|moira|tessa|karen/i;
   const ROBOTIC_RE = /microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|espeak|festival|compact|zarvox|fred|albert|ralph|bruce/i;
+  const BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, blockquote';
+  const IGNORE_SELECTOR = '#cadence-bar, nav, header, footer, aside, script, style, noscript';
+  const INTERACTIVE_SELECTOR = 'a, button, input, textarea, select, label, summary, [role="button"], [contenteditable="true"]';
+
+  const HIGHLIGHT_PALETTE = {
+    amber: {
+      sentenceBg: 'rgba(250, 204, 21, 0.24)',
+      wordBg: 'rgba(250, 204, 21, 0.58)',
+      wordText: '#0f172a',
+      underline: '#facc15',
+    },
+    blue: {
+      sentenceBg: 'rgba(59, 130, 246, 0.24)',
+      wordBg: 'rgba(59, 130, 246, 0.62)',
+      wordText: '#ffffff',
+      underline: '#60a5fa',
+    },
+    mint: {
+      sentenceBg: 'rgba(16, 185, 129, 0.22)',
+      wordBg: 'rgba(16, 185, 129, 0.56)',
+      wordText: '#052e16',
+      underline: '#34d399',
+    },
+    lavender: {
+      sentenceBg: 'rgba(139, 92, 246, 0.24)',
+      wordBg: 'rgba(139, 92, 246, 0.6)',
+      wordText: '#ffffff',
+      underline: '#a78bfa',
+    },
+  };
+
+  const SUPPORTS_CSS_HIGHLIGHT =
+    typeof CSS !== 'undefined' &&
+    'highlights' in CSS &&
+    typeof Highlight !== 'undefined';
 
   let config = { ...DEFAULT_CONFIG };
   let items = [];
   let currentIndex = 0;
+  let currentWordIndex = -1;
   let state = 'idle';
   let activeEl = null;
+  let hoveredEl = null;
   let barEl = null;
+  let highlightStyleEl = null;
   let tinyAudio = null;
+  let tinyWordTimer = null;
+  let browserWordTimer = null;
+  let browserWordStartTimer = null;
+  let lastContextPoint = null;
   let runToken = 0;
 
   function loadSettings() {
@@ -238,6 +312,29 @@ chrome.commands.onCommand.addListener(async (command) => {
         resolve(config);
       });
     });
+  }
+
+  function ensureHighlightStyles() {
+    if (!SUPPORTS_CSS_HIGHLIGHT) return;
+    if (!highlightStyleEl || !document.head.contains(highlightStyleEl)) {
+      highlightStyleEl = document.createElement('style');
+      highlightStyleEl.id = 'cadence-highlight-style';
+      document.head.appendChild(highlightStyleEl);
+    }
+    const palette = HIGHLIGHT_PALETTE[config.highlightColor] || HIGHLIGHT_PALETTE.amber;
+    const mode = config.highlightMode || 'sentence-and-word';
+
+    const sentenceRule =
+      mode === 'underline'
+        ? 'background-color: transparent; text-decoration-line: underline; text-decoration-style: solid; text-decoration-thickness: 2.5px; text-decoration-color: ' + palette.underline + ';'
+        : 'background-color: ' + palette.sentenceBg + ';';
+
+    const wordRule =
+      'background-color: ' + palette.wordBg + '; color: ' + palette.wordText + ';';
+
+    highlightStyleEl.textContent =
+      '::highlight(cadence-sentence) { ' + sentenceRule + ' }\\n' +
+      '::highlight(cadence-word) { ' + wordRule + ' }';
   }
 
   function normalizeForSpeech(text) {
@@ -258,11 +355,159 @@ chrome.commands.onCommand.addListener(async (command) => {
       .trim();
   }
 
+  function buildWordSpans(sentenceText) {
+    const words = [];
+    const re = /\\S+/g;
+    let m;
+    while ((m = re.exec(sentenceText)) !== null) {
+      words.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+    }
+    return words;
+  }
+
+  function buildWordWeightStops(words) {
+    if (!words || !words.length) return [];
+    const weights = words.map((w) => {
+      let wt = Math.max(1.5, w.text.length * 0.85 + 1.2);
+      if (/[,;:]$/.test(w.text)) wt += 2.2;
+      if (/[.!?]["'”’)]*$/.test(w.text)) wt += 3.0;
+      return wt;
+    });
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let acc = 0;
+    return weights.map((wt) => {
+      acc += wt / total;
+      return acc;
+    });
+  }
+
+  function findWordIndexAtProgress(stops, progress) {
+    if (!stops || !stops.length) return -1;
+    const p = Math.max(0, Math.min(0.9999, progress));
+    for (let i = 0; i < stops.length; i += 1) {
+      if (p <= stops[i]) return i;
+    }
+    return stops.length - 1;
+  }
+
+  function findWordIndexAtChar(words, charIndex) {
+    if (!words || !words.length) return -1;
+    for (let i = 0; i < words.length; i += 1) {
+      if (charIndex >= words[i].start && charIndex < words[i].end) return i;
+      if (i + 1 < words.length && charIndex >= words[i].end && charIndex < words[i + 1].start) {
+        return i + 1;
+      }
+    }
+    return words.length - 1;
+  }
+
   function splitIntoNaturalSentences(text) {
     const cleaned = text.replace(/\\s+/g, ' ').trim();
     if (!cleaned) return [];
-    const parts = cleaned.match(/[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g) || [cleaned];
-    return parts.map((p) => p.trim()).filter((p) => p.length > 0);
+    const re = /[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g;
+    const out = [];
+    let match;
+    while ((match = re.exec(cleaned)) !== null) {
+      const raw = match[0];
+      const leadingTrim = raw.length - raw.trimStart().length;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const start = match.index + leadingTrim;
+      out.push({
+        text: trimmed,
+        start,
+        end: start + trimmed.length,
+        words: buildWordSpans(trimmed),
+      });
+    }
+    return out;
+  }
+
+  function buildNormalizedTextMap(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.parentElement) return NodeFilter.FILTER_REJECT;
+        const tag = node.parentElement.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+
+    const map = [];
+    let text = '';
+    let prevSpace = true;
+    let node;
+    while ((node = walker.nextNode())) {
+      const value = node.nodeValue || '';
+      for (let i = 0; i < value.length; i += 1) {
+        const ch = value[i];
+        const isSpace = /\\s/.test(ch);
+        if (isSpace) {
+          if (!prevSpace) {
+            map.push({ node, offset: i });
+            text += ' ';
+            prevSpace = true;
+          }
+        } else {
+          map.push({ node, offset: i });
+          text += ch;
+          prevSpace = false;
+        }
+      }
+    }
+
+    if (text.endsWith(' ')) {
+      text = text.slice(0, -1);
+      map.pop();
+    }
+    return { text, map };
+  }
+
+  function createRangeFromMap(textMap, startIdx, endIdx) {
+    if (!textMap || !textMap.map.length) return null;
+    const s = Math.max(0, Math.min(startIdx, textMap.map.length - 1));
+    const e = Math.max(s + 1, Math.min(endIdx, textMap.map.length));
+    const startPt = textMap.map[s];
+    const endPt = textMap.map[e - 1];
+    if (!startPt || !endPt) return null;
+    if (!startPt.node.isConnected || !endPt.node.isConnected) return null;
+    try {
+      const range = document.createRange();
+      range.setStart(startPt.node, startPt.offset);
+      range.setEnd(endPt.node, Math.min(endPt.offset + 1, (endPt.node.nodeValue || '').length));
+      return range;
+    } catch {
+      return null;
+    }
+  }
+
+  function getNormalizedOffsetAtPoint(el, textMap, clientX, clientY) {
+    if (!textMap || !textMap.map.length) return 0;
+    let targetNode = null;
+    let targetOffset = 0;
+    if (document.caretRangeFromPoint) {
+      const r = document.caretRangeFromPoint(clientX, clientY);
+      if (r) {
+        targetNode = r.startContainer;
+        targetOffset = r.startOffset;
+      }
+    } else if (document.caretPositionFromPoint) {
+      const p = document.caretPositionFromPoint(clientX, clientY);
+      if (p) {
+        targetNode = p.offsetNode;
+        targetOffset = p.offset;
+      }
+    }
+    if (!targetNode || !el.contains(targetNode)) return 0;
+    for (let i = 0; i < textMap.map.length; i += 1) {
+      const pt = textMap.map[i];
+      if (pt.node === targetNode && pt.offset >= targetOffset) {
+        return i;
+      }
+    }
+    return 0;
   }
 
   function rankVoices() {
@@ -280,7 +525,23 @@ chrome.commands.onCommand.addListener(async (command) => {
     });
   }
 
+  function stopWordTimers() {
+    if (tinyWordTimer !== null) {
+      cancelAnimationFrame(tinyWordTimer);
+      tinyWordTimer = null;
+    }
+    if (browserWordTimer !== null) {
+      clearInterval(browserWordTimer);
+      browserWordTimer = null;
+    }
+    if (browserWordStartTimer !== null) {
+      clearTimeout(browserWordStartTimer);
+      browserWordStartTimer = null;
+    }
+  }
+
   function stopTinyAudio() {
+    stopWordTimers();
     if (tinyAudio) {
       tinyAudio.pause();
       tinyAudio.onended = null;
@@ -289,7 +550,7 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
   }
 
-  function clearHighlight() {
+  function clearBlockFallbackHighlight() {
     if (activeEl) {
       activeEl.classList.remove(
         'cadence-active-block',
@@ -302,41 +563,233 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
   }
 
-  function applyHighlight(el) {
-    clearHighlight();
-    if (!el) return;
-    el.classList.add('cadence-active-block', 'cadence-highlight-' + (config.highlightColor || 'amber'));
-    activeEl = el;
-    if (config.autoScroll) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  function clearHighlight() {
+    if (SUPPORTS_CSS_HIGHLIGHT) {
+      CSS.highlights.delete('cadence-sentence');
+      CSS.highlights.delete('cadence-word');
     }
+    clearBlockFallbackHighlight();
+  }
+
+  function applyHighlight(item, wordIndex, shouldScroll) {
+    clearHighlight();
+    if (!item) return;
+
+    const mode = config.highlightMode || 'sentence-and-word';
+    const showSentence = mode === 'sentence-and-word' || mode === 'sentence' || mode === 'underline';
+    const showWord = mode === 'sentence-and-word' || mode === 'word';
+
+    let usedCustomHighlight = false;
+    if (SUPPORTS_CSS_HIGHLIGHT && item.textMap) {
+      ensureHighlightStyles();
+      const sRange = createRangeFromMap(item.textMap, item.startOffset, item.endOffset);
+      if (sRange) {
+        if (showSentence) {
+          CSS.highlights.set('cadence-sentence', new Highlight(sRange));
+        }
+        if (showWord && typeof wordIndex === 'number' && wordIndex >= 0 && item.words && item.words[wordIndex]) {
+          const w = item.words[wordIndex];
+          const wRange = createRangeFromMap(
+            item.textMap,
+            item.startOffset + w.start,
+            item.startOffset + w.end
+          );
+          if (wRange) {
+            CSS.highlights.set('cadence-word', new Highlight(wRange));
+          }
+        }
+        usedCustomHighlight = true;
+
+        if (shouldScroll && config.autoScroll) {
+          const rect = sRange.getBoundingClientRect();
+          const vh = window.innerHeight || document.documentElement.clientHeight;
+          if (rect.top < 90 || rect.bottom > vh - 70) {
+            const targetTop = window.scrollY + rect.top - vh * 0.42;
+            window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+          }
+        }
+      }
+    }
+
+    if (!usedCustomHighlight && item.el) {
+      item.el.classList.add('cadence-active-block', 'cadence-highlight-' + (config.highlightColor || 'amber'));
+      activeEl = item.el;
+      if (shouldScroll && config.autoScroll) {
+        item.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }
+
+  function updateWordHighlight(item, wordIndex) {
+    if (!item || wordIndex === currentWordIndex) return;
+    currentWordIndex = wordIndex;
+    applyHighlight(item, wordIndex, false);
+  }
+
+  function startTinyWordSync(audio, item, token) {
+    stopWordTimers();
+    const stops = buildWordWeightStops(item.words);
+    if (!stops.length) return;
+
+    const tick = () => {
+      if (runToken !== token || state !== 'playing' || !tinyAudio) return;
+      if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
+        const progress = audio.currentTime / audio.duration;
+        const wIdx = findWordIndexAtProgress(stops, progress);
+        if (wIdx !== currentWordIndex) updateWordHighlight(item, wIdx);
+      }
+      tinyWordTimer = requestAnimationFrame(tick);
+    };
+    tinyWordTimer = requestAnimationFrame(tick);
+  }
+
+  function isReadableBlock(el) {
+    if (!el || !el.matches || !el.matches(BLOCK_SELECTOR)) return false;
+    if (el.closest(IGNORE_SELECTOR)) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+    return text.length >= 12;
   }
 
   function extractPageBlocks() {
     const root = document.querySelector('article, main, [role="main"]') || document.body;
-    const nodes = Array.from(root.querySelectorAll('h1, h2, h3, p, li, blockquote'));
+    let nodes = Array.from(root.querySelectorAll(BLOCK_SELECTOR));
+    if (nodes.length < 3 && root !== document.body) {
+      nodes = Array.from(document.body.querySelectorAll(BLOCK_SELECTOR));
+    }
+
     const chunks = [];
     nodes.forEach((el) => {
-      if (el.closest('#cadence-bar, nav, header, footer, aside, script, style')) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const rawText = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-      if (rawText.length < 20) return;
-      splitIntoNaturalSentences(rawText).forEach((sentence) => {
-        chunks.push({ text: sentence, el });
+      if (!isReadableBlock(el)) return;
+      // Avoid duplicating text from nested blocks (e.g. <p> inside <li>)
+      if (el.querySelector('p, li, blockquote')) return;
+      const textMap = buildNormalizedTextMap(el);
+      if (textMap.text.length < 12) return;
+      splitIntoNaturalSentences(textMap.text).forEach((s) => {
+        chunks.push({
+          text: s.text,
+          el,
+          textMap,
+          startOffset: s.start,
+          endOffset: s.end,
+          words: s.words,
+        });
       });
     });
     return chunks;
   }
 
+  function findSentenceIndexForPoint(blockEl, clientX, clientY) {
+    if (!blockEl) return -1;
+    let firstForBlock = -1;
+    let textMap = null;
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].el === blockEl) {
+        if (firstForBlock === -1) {
+          firstForBlock = i;
+          textMap = items[i].textMap;
+        }
+      }
+    }
+    if (firstForBlock === -1) return -1;
+    const clickedOffset = getNormalizedOffsetAtPoint(blockEl, textMap, clientX, clientY);
+    for (let i = firstForBlock; i < items.length && items[i].el === blockEl; i += 1) {
+      if (clickedOffset >= items[i].startOffset && clickedOffset <= items[i].endOffset) {
+        return i;
+      }
+    }
+    return firstForBlock;
+  }
+
+  function clearHoverHighlight() {
+    if (hoveredEl) {
+      hoveredEl.classList.remove('cadence-readable-hover');
+      hoveredEl = null;
+    }
+  }
+
+  function syncClickModeClass() {
+    const active = Boolean(barEl && document.body.contains(barEl) && config.clickToRead !== false);
+    document.body.classList.toggle('cadence-click-mode', active);
+    if (!active) clearHoverHighlight();
+    if (barEl) {
+      const btn = barEl.querySelector('[data-action="click-mode"]');
+      if (btn) btn.classList.toggle('cadence-toggle-on', config.clickToRead !== false);
+    }
+  }
+
+  function handlePointerMove(e) {
+    if (!barEl || config.clickToRead === false) {
+      clearHoverHighlight();
+      return;
+    }
+    if (e.target.closest && (e.target.closest('#cadence-bar') || e.target.closest(INTERACTIVE_SELECTOR))) {
+      clearHoverHighlight();
+      return;
+    }
+    const block = e.target.closest ? e.target.closest(BLOCK_SELECTOR) : null;
+    if (!block || !isReadableBlock(block) || block.querySelector('p, li, blockquote')) {
+      clearHoverHighlight();
+      return;
+    }
+    if (hoveredEl !== block) {
+      clearHoverHighlight();
+      hoveredEl = block;
+      block.classList.add('cadence-readable-hover');
+    }
+  }
+
+  function handleDocumentClick(e) {
+    if (!barEl || config.clickToRead === false) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const sel = window.getSelection()?.toString().trim();
+    if (sel && sel.length > 0) return;
+    if (e.target.closest && (e.target.closest('#cadence-bar') || e.target.closest(INTERACTIVE_SELECTOR))) {
+      return;
+    }
+    const block = e.target.closest ? e.target.closest(BLOCK_SELECTOR) : null;
+    if (!block || !isReadableBlock(block)) return;
+    // If clicked on a wrapper that contains readable children, skip
+    if (block.querySelector('p, li, blockquote')) return;
+
+    let targetIdx = findSentenceIndexForPoint(block, e.clientX, e.clientY);
+    if (targetIdx === -1) {
+      const rebuilt = extractPageBlocks();
+      if (rebuilt.length) {
+        items = rebuilt;
+        targetIdx = findSentenceIndexForPoint(block, e.clientX, e.clientY);
+      }
+    }
+    if (targetIdx === -1) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    currentIndex = targetIdx;
+    speakCurrent();
+  }
+
+  function handleContextMenu(e) {
+    const block = e.target.closest ? e.target.closest(BLOCK_SELECTOR) : null;
+    lastContextPoint = {
+      x: e.clientX,
+      y: e.clientY,
+      el: block && isReadableBlock(block) ? block : null,
+    };
+  }
+
   function ensureBar() {
-    if (barEl && document.body.contains(barEl)) return barEl;
+    if (barEl && document.body.contains(barEl)) {
+      syncClickModeClass();
+      return barEl;
+    }
     barEl = document.createElement('div');
     barEl.id = 'cadence-bar';
     barEl.innerHTML = \`
-      <button data-action="prev" title="Previous">◀</button>
+      <button data-action="prev" title="Previous sentence">◀</button>
       <button data-action="toggle" class="cadence-primary" title="Play / Pause">Pause</button>
-      <button data-action="next" title="Next">▶</button>
+      <button data-action="next" title="Next sentence">▶</button>
+      <button data-action="click-mode" title="Click any paragraph to start reading from there">Click</button>
       <button data-action="slower" title="Slower">−</button>
       <span class="cadence-meta" data-role="rate">\${config.rate.toFixed(2)}×</span>
       <button data-action="faster" title="Faster">+</button>
@@ -356,6 +809,11 @@ chrome.commands.onCommand.addListener(async (command) => {
       if (action === 'prev') jumpTo(currentIndex - 1);
       if (action === 'next') jumpTo(currentIndex + 1);
       if (action === 'toggle') togglePlayPause();
+      if (action === 'click-mode') {
+        config.clickToRead = config.clickToRead === false;
+        chrome.storage.sync.set({ clickToRead: config.clickToRead });
+        syncClickModeClass();
+      }
       if (action === 'close') stopAndClose();
       if (action === 'slower') updateRate(Math.max(0.5, Number((config.rate - 0.1).toFixed(2))));
       if (action === 'faster') updateRate(Math.min(3, Number((config.rate + 0.1).toFixed(2))));
@@ -381,6 +839,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 
     document.body.appendChild(barEl);
     populateVoiceSelect();
+    syncClickModeClass();
     return barEl;
   }
 
@@ -421,6 +880,7 @@ chrome.commands.onCommand.addListener(async (command) => {
     barEl.querySelector('[data-role="rate"]').textContent = config.rate.toFixed(2).replace(/\\.00$/, '') + '×';
     barEl.querySelector('[data-role="progress"]').textContent = items.length ? (currentIndex + 1) + '/' + items.length : '0/0';
     barEl.querySelector('[data-action="toggle"]').textContent = state === 'playing' ? 'Pause' : 'Play';
+    syncClickModeClass();
   }
 
   function updateRate(nextRate) {
@@ -430,9 +890,23 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (state === 'playing') speakCurrent();
   }
 
+  function advanceToNext(token) {
+    if (runToken !== token || state !== 'playing') return;
+    if (currentIndex + 1 < items.length) {
+      currentIndex += 1;
+      setTimeout(() => {
+        if (runToken === token && state === 'playing') speakCurrent();
+      }, config.pauseBetweenSentencesMs || 120);
+    } else {
+      stopAndClose();
+    }
+  }
+
   function speakBrowserItem(item, token) {
+    stopWordTimers();
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(normalizeForSpeech(item.text));
+    const spokenText = normalizeForSpeech(item.text);
+    const utterance = new SpeechSynthesisUtterance(spokenText);
     const voices = rankVoices();
     const picked = voices.find((v) => v.voiceURI === config.voiceURI) || voices[0];
     if (picked) {
@@ -443,27 +917,64 @@ chrome.commands.onCommand.addListener(async (command) => {
     utterance.pitch = config.pitch;
     utterance.volume = config.volume;
 
-    applyHighlight(item.el);
+    currentWordIndex = 0;
+    applyHighlight(item, 0, true);
     state = 'playing';
     syncBar();
 
-    utterance.onend = () => {
-      if (runToken !== token || state !== 'playing') return;
-      if (currentIndex + 1 < items.length) {
-        currentIndex += 1;
-        setTimeout(() => {
-          if (runToken === token && state === 'playing') speakCurrent();
-        }, config.pauseBetweenSentencesMs || 120);
-      } else {
-        stopAndClose();
+    let boundarySeen = false;
+    const words = item.words || [];
+    const msPerWord = Math.max(95, Math.round(60000 / (160 * Math.max(0.5, config.rate))));
+    let fallbackIdx = 0;
+
+    browserWordStartTimer = setTimeout(() => {
+      if (runToken !== token || boundarySeen || state !== 'playing') return;
+      browserWordTimer = setInterval(() => {
+        if (runToken !== token || boundarySeen || state !== 'playing') {
+          stopWordTimers();
+          return;
+        }
+        fallbackIdx += 1;
+        if (fallbackIdx < words.length) {
+          updateWordHighlight(item, fallbackIdx);
+        } else {
+          stopWordTimers();
+        }
+      }, msPerWord);
+    }, 260);
+
+    utterance.onboundary = (event) => {
+      if (runToken !== token) return;
+      if (event.name === 'word' || typeof event.charIndex === 'number') {
+        boundarySeen = true;
+        if (browserWordTimer !== null) {
+          clearInterval(browserWordTimer);
+          browserWordTimer = null;
+        }
+        const idx = findWordIndexAtChar(words, event.charIndex);
+        updateWordHighlight(item, idx);
       }
     };
 
-    setTimeout(() => window.speechSynthesis.speak(utterance), 25);
+    utterance.onend = () => {
+      stopWordTimers();
+      advanceToNext(token);
+    };
+
+    utterance.onerror = () => {
+      stopWordTimers();
+    };
+
+    setTimeout(() => {
+      if (runToken === token && state === 'playing') {
+        window.speechSynthesis.speak(utterance);
+      }
+    }, 25);
   }
 
   async function speakTinyItem(item, token) {
-    applyHighlight(item.el);
+    currentWordIndex = 0;
+    applyHighlight(item, 0, true);
     state = 'playing';
     syncBar();
 
@@ -487,22 +998,19 @@ chrome.commands.onCommand.addListener(async (command) => {
       tinyAudio = new Audio(url);
       tinyAudio.volume = Math.max(0, Math.min(1, Number(config.volume) || 1));
       tinyAudio.onended = () => {
+        stopWordTimers();
         URL.revokeObjectURL(url);
-        if (runToken !== token || state !== 'playing') return;
-        if (currentIndex + 1 < items.length) {
-          currentIndex += 1;
-          setTimeout(() => {
-            if (runToken === token && state === 'playing') speakCurrent();
-          }, config.pauseBetweenSentencesMs || 120);
-        } else {
-          stopAndClose();
-        }
+        advanceToNext(token);
       };
       tinyAudio.onerror = () => {
+        stopWordTimers();
         URL.revokeObjectURL(url);
         if (runToken === token && state === 'playing') speakBrowserItem(item, token);
       };
       await tinyAudio.play();
+      if (runToken === token && state === 'playing') {
+        startTinyWordSync(tinyAudio, item, token);
+      }
     } catch {
       if (runToken === token && state === 'playing') speakBrowserItem(item, token);
     }
@@ -533,14 +1041,19 @@ chrome.commands.onCommand.addListener(async (command) => {
 
   function togglePlayPause() {
     if (state === 'playing') {
+      stopWordTimers();
       if (tinyAudio) tinyAudio.pause();
       else window.speechSynthesis.pause();
       state = 'paused';
       syncBar();
     } else if (state === 'paused') {
-      if (tinyAudio) tinyAudio.play();
-      else window.speechSynthesis.resume();
       state = 'playing';
+      if (tinyAudio) {
+        tinyAudio.play();
+        if (items[currentIndex]) startTinyWordSync(tinyAudio, items[currentIndex], runToken);
+      } else {
+        window.speechSynthesis.resume();
+      }
       syncBar();
     } else {
       startPage();
@@ -552,45 +1065,116 @@ chrome.commands.onCommand.addListener(async (command) => {
     stopTinyAudio();
     window.speechSynthesis.cancel();
     state = 'idle';
+    currentWordIndex = -1;
     clearHighlight();
+    clearHoverHighlight();
+    document.body.classList.remove('cadence-click-mode');
     if (barEl) {
       barEl.remove();
       barEl = null;
     }
   }
 
-  async function startPage() {
+  async function startPage(startIdx) {
     await loadSettings();
     items = extractPageBlocks();
     if (!items.length) return;
-    currentIndex = 0;
+    currentIndex = typeof startIdx === 'number' && startIdx >= 0 ? Math.min(startIdx, items.length - 1) : 0;
+    ensureBar();
+    speakCurrent();
+  }
+
+  async function startFromLastContextPoint() {
+    await loadSettings();
+    items = extractPageBlocks();
+    if (!items.length) return;
+    let idx = 0;
+    if (lastContextPoint?.el) {
+      const found = findSentenceIndexForPoint(lastContextPoint.el, lastContextPoint.x, lastContextPoint.y);
+      if (found >= 0) idx = found;
+    }
+    currentIndex = idx;
     ensureBar();
     speakCurrent();
   }
 
   async function startSelection() {
     await loadSettings();
-    const selected = window.getSelection()?.toString().trim();
-    if (!selected) return startPage();
-    items = splitIntoNaturalSentences(selected).map((text) => ({ text, el: null }));
+    const sel = window.getSelection();
+    const selectedText = sel?.toString().trim() || '';
+    if (!selectedText) return startPage();
+
+    let selItems = [];
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      const ancestor =
+        range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+          ? range.commonAncestorContainer
+          : range.commonAncestorContainer.parentElement;
+      if (ancestor) {
+        const textMap = buildNormalizedTextMap(ancestor);
+        const normSel = selectedText.replace(/\\s+/g, ' ').trim();
+        const foundAt = textMap.text.indexOf(normSel);
+        if (foundAt >= 0) {
+          selItems = splitIntoNaturalSentences(normSel).map((s) => ({
+            text: s.text,
+            el: ancestor,
+            textMap,
+            startOffset: foundAt + s.start,
+            endOffset: foundAt + s.end,
+            words: s.words,
+          }));
+        }
+      }
+    }
+
+    if (!selItems.length) {
+      selItems = splitIntoNaturalSentences(selectedText).map((s) => ({
+        text: s.text,
+        el: null,
+        textMap: null,
+        startOffset: 0,
+        endOffset: 0,
+        words: s.words,
+      }));
+    }
+
+    items = selItems;
     currentIndex = 0;
     ensureBar();
     speakCurrent();
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'CADENCE_READ_PAGE') startPage();
+    if (msg?.type === 'CADENCE_READ_PAGE') startPage(0);
+    if (msg?.type === 'CADENCE_READ_FROM_HERE') startFromLastContextPoint();
     if (msg?.type === 'CADENCE_READ_SELECTION') startSelection();
     if (msg?.type === 'CADENCE_TOGGLE') togglePlayPause();
     if (msg?.type === 'CADENCE_STOP') stopAndClose();
     if (msg?.type === 'CADENCE_SETTINGS_UPDATED') {
       config = { ...config, ...msg.settings };
+      ensureHighlightStyles();
       syncBar();
       populateVoiceSelect();
-      if (state === 'playing') speakCurrent();
+      if (items[currentIndex] && state !== 'idle') {
+        applyHighlight(items[currentIndex], currentWordIndex, false);
+      }
+      if (
+        state === 'playing' &&
+        (msg.settings.engineMode !== undefined ||
+          msg.settings.tinySpeaker !== undefined ||
+          msg.settings.voiceURI !== undefined ||
+          msg.settings.rate !== undefined ||
+          msg.settings.pitch !== undefined)
+      ) {
+        speakCurrent();
+      }
     }
   });
 
+  document.addEventListener('pointermove', handlePointerMove, true);
+  document.addEventListener('click', handleDocumentClick, true);
+  document.addEventListener('contextmenu', handleContextMenu, true);
   window.speechSynthesis.addEventListener('voiceschanged', populateVoiceSelect);
 })();
 `;
@@ -653,15 +1237,31 @@ chrome.commands.onCommand.addListener(async (command) => {
       <input id="pitch" type="range" min="0.7" max="1.3" step="0.02" />
     </div>
 
-    <div class="field">
-      <label for="highlight">Highlight color</label>
-      <select id="highlight">
-        <option value="amber">Warm Amber</option>
-        <option value="blue">Cobalt Sky</option>
-        <option value="mint">Sage Mint</option>
-        <option value="lavender">Soft Violet</option>
-      </select>
+    <div class="field row-2">
+      <div>
+        <label for="highlight-mode">Highlighter style</label>
+        <select id="highlight-mode">
+          <option value="sentence-and-word">Sentence &amp; Word</option>
+          <option value="sentence">Sentence only</option>
+          <option value="word">Word only</option>
+          <option value="underline">Underline</option>
+        </select>
+      </div>
+      <div>
+        <label for="highlight">Highlight color</label>
+        <select id="highlight">
+          <option value="amber">Warm Amber</option>
+          <option value="blue">Cobalt Sky</option>
+          <option value="mint">Sage Mint</option>
+          <option value="lavender">Soft Violet</option>
+        </select>
+      </div>
     </div>
+
+    <label class="toggle">
+      <input id="click-to-read" type="checkbox" />
+      <span>Click any paragraph to read from there</span>
+    </label>
 
     <label class="toggle">
       <input id="autoscroll" type="checkbox" />
@@ -786,13 +1386,21 @@ input[type="checkbox"] {
   font-weight: 600;
   color: #60a5fa;
 }
+.row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 .toggle {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 12px 0 14px;
+  margin: 8px 0;
   font-size: 12px;
   color: #cbd5e1;
+}
+.toggle:last-of-type {
+  margin-bottom: 14px;
 }
 .seg {
   display: grid;
@@ -861,7 +1469,9 @@ const rateEl = document.getElementById('rate');
 const rateVal = document.getElementById('rate-val');
 const pitchEl = document.getElementById('pitch');
 const pitchVal = document.getElementById('pitch-val');
+const highlightModeEl = document.getElementById('highlight-mode');
 const highlightEl = document.getElementById('highlight');
+const clickToReadEl = document.getElementById('click-to-read');
 const autoScrollEl = document.getElementById('autoscroll');
 
 let current = { ...DEFAULT_CONFIG };
@@ -926,7 +1536,9 @@ chrome.storage.sync.get(DEFAULT_CONFIG, (saved) => {
   rateVal.textContent = formatRate(current.rate);
   pitchEl.value = current.pitch;
   pitchVal.textContent = Number(current.pitch).toFixed(2).replace(/\\.00$/, '');
-  highlightEl.value = current.highlightColor;
+  highlightModeEl.value = current.highlightMode || 'sentence-and-word';
+  highlightEl.value = current.highlightColor || 'amber';
+  clickToReadEl.checked = current.clickToRead !== false;
   autoScrollEl.checked = Boolean(current.autoScroll);
   syncEngineUI();
   populateVoices();
@@ -953,7 +1565,9 @@ pitchEl.addEventListener('input', () => {
   pitchVal.textContent = Number(pitchEl.value).toFixed(2).replace(/\\.00$/, '');
   save({ pitch: Number(pitchEl.value) });
 });
+highlightModeEl.addEventListener('change', () => save({ highlightMode: highlightModeEl.value }));
 highlightEl.addEventListener('change', () => save({ highlightColor: highlightEl.value }));
+clickToReadEl.addEventListener('change', () => save({ clickToRead: clickToReadEl.checked }));
 autoScrollEl.addEventListener('change', () => save({ autoScroll: autoScrollEl.checked }));
 
 document.getElementById('read-page').addEventListener('click', () => {
@@ -1001,7 +1615,13 @@ document.getElementById('test-voice').addEventListener('click', async () => {
 
   const readmeMd = `# Cadence - Free Read Aloud Chrome Extension
 
-Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU dictionary) streamed inline via \`/api/tts\`, plus offline **Browser** voice fallback.
+Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU dictionary) streamed inline via \`/api/tts\`, click-to-read paragraph jumping, sentence + word highlighting, and offline **Browser** voice fallback.
+
+## Features
+
+- **Click to read**: While the floating bar is open, hover and click any paragraph or sentence to jump right there and reread from that point. You can also right-click any paragraph and pick **Read from this paragraph**.
+- **Sentence & word highlighter**: Synced live to TinyTTS audio and Browser speech boundaries (choose **Sentence & Word**, **Sentence only**, **Word only**, or **Underline** in 4 colors).
+- **Adjustable speed**: 0.5× to 3.0× with instant replay.
 
 ## Quick Install (Chrome, Edge, Brave, Arc)
 
@@ -1022,25 +1642,25 @@ Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU d
     {
       path: 'background.js',
       language: 'javascript',
-      description: 'Service worker wiring the right-click menu and Alt+Shift+R shortcut.',
+      description: 'Service worker wiring Read from paragraph, Read selection, and Alt+Shift+R.',
       content: backgroundJs,
     },
     {
       path: 'content.js',
       language: 'javascript',
-      description: 'Extracts sentences, plays TinyTTS inline via /api/tts, and falls back to Browser voices.',
+      description: 'Click-to-read jumping, sentence/word CSS highlighter, TinyTTS inline audio, and Browser fallback.',
       content: contentJs,
     },
     {
       path: 'content.css',
       language: 'css',
-      description: 'Dark-mode floating Read Aloud bar and highlight styles.',
+      description: 'Dark-mode floating bar, click-to-read hover indicator, and fallback highlight styles.',
       content: contentCss,
     },
     {
       path: 'popup.html',
       language: 'html',
-      description: 'Toolbar popup with TinyTTS / Browser switch, speaker picker, and speed controls.',
+      description: 'Toolbar popup with TinyTTS/Browser switch, highlighter style/color, and click-to-read toggle.',
       content: popupHtml,
     },
     {
@@ -1052,7 +1672,7 @@ Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU d
     {
       path: 'popup.js',
       language: 'javascript',
-      description: 'Handles TinyTTS speaker switching, Browser voice ranking, and chrome.storage.sync.',
+      description: 'Handles TinyTTS speaker switching, highlight preferences, and chrome.storage.sync.',
       content: popupJs,
     },
     {
