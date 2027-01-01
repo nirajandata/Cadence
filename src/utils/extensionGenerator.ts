@@ -1,16 +1,11 @@
 import JSZip from 'jszip';
 import type { ExtensionFile, ReaderSettings } from '../types';
+import { MESM_BUNDLE_FILES } from './mesmClient';
 
 export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
-  const defaultOrigin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://ais-pre-u4wfd25sfhhneex3cq2tay-619936925455.asia-east1.run.app';
-
   const defaultConfig = {
-    engineMode: settings.engineMode || 'tinytts',
-    tinySpeaker: settings.tinySpeaker || 'FEMALE',
-    tinyApiUrl: `${defaultOrigin.replace(/\/+$/, '')}/api/tts`,
+    engineMode: settings.engineMode || 'mesm',
+    mesmModel: settings.mesmModel || 'v59_hq',
     rate: Number(settings.rate.toFixed(2)),
     pitch: Number(settings.pitch.toFixed(2)),
     volume: Number(settings.volume.toFixed(2)),
@@ -26,10 +21,13 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     {
       manifest_version: 3,
       name: 'Cadence - Free Read Aloud',
-      version: '1.2.0',
+      version: '1.3.0',
       description:
-        'Read Aloud webpage reader with TinyTTS, click-to-read paragraphs, sentence/word highlighting, and offline Browser voice fallback.',
-      permissions: ['activeTab', 'scripting', 'storage', 'contextMenus'],
+        'Offline Read Aloud webpage reader with bundled mesm-tts WebAssembly (Heart v5.9), click-to-read paragraphs, and live highlighting.',
+      permissions: ['activeTab', 'scripting', 'storage', 'contextMenus', 'offscreen'],
+      content_security_policy: {
+        extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+      },
       action: {
         default_title: 'Cadence Read Aloud',
         default_popup: 'popup.html',
@@ -70,10 +68,212 @@ export function buildExtensionFiles(settings: ReaderSettings): ExtensionFile[] {
     2
   );
 
+  const offscreenHtml = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Cadence mesm-tts Audio Engine</title>
+  </head>
+  <body>
+    <script type="module" src="offscreen.js"></script>
+  </body>
+</html>
+`;
+
+  const offscreenJs = `// Cadence offline mesm-tts WebAssembly audio engine (runs inside MV3 offscreen document)
+import { loadParadee } from './mesm/paradee.mjs';
+
+const engines = new Map();
+const initPromises = new Map();
+let activeAudio = null;
+let activeUrl = null;
+let progressTimer = null;
+let activeMeta = null;
+let runId = 0;
+
+function float32ToWavBlob(samples, sampleRate = 24000) {
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i += 1) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+  let off = 44;
+  for (let i = 0; i < numSamples; i += 1) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(off, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true);
+    off += 2;
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+async function getEngine(model) {
+  const id = model === 'v59_turbo' ? 'v59_turbo' : 'v59_hq';
+  if (engines.has(id)) return engines.get(id);
+  if (initPromises.has(id)) return initPromises.get(id);
+
+  const job = loadParadee({ model: id, base: chrome.runtime.getURL('mesm/') }).then((inst) => {
+    engines.set(id, inst);
+    return inst;
+  });
+  initPromises.set(id, job);
+  try {
+    return await job;
+  } catch (err) {
+    initPromises.delete(id);
+    throw err;
+  }
+}
+
+function stopCurrent() {
+  runId += 1;
+  if (progressTimer !== null) {
+    clearInterval(progressTimer);
+    progressTimer = null;
+  }
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio.onended = null;
+    activeAudio.onerror = null;
+    activeAudio = null;
+  }
+  if (activeUrl) {
+    URL.revokeObjectURL(activeUrl);
+    activeUrl = null;
+  }
+  activeMeta = null;
+}
+
+function emitEvent(meta, payload) {
+  if (!meta || meta.tabId == null) return;
+  chrome.runtime.sendMessage({
+    type: 'CADENCE_MESM_EVENT',
+    tabId: meta.tabId,
+    token: meta.token,
+    ...payload,
+  }).catch(() => {});
+}
+
+async function handlePlay(msg) {
+  stopCurrent();
+  const id = runId;
+  const meta = { tabId: msg.tabId ?? null, token: msg.token ?? 0 };
+  activeMeta = meta;
+
+  try {
+    const engine = await getEngine(msg.model);
+    if (runId !== id) return;
+
+    const speed = Math.max(0.5, Math.min(3.0, Number(msg.speed) || 1.0));
+    const samples = await engine.synth(String(msg.text || ''), { speed });
+    if (runId !== id) return;
+
+    const blob = float32ToWavBlob(samples, engine.sampleRate || 24000);
+    const url = URL.createObjectURL(blob);
+    activeUrl = url;
+
+    const audio = new Audio(url);
+    audio.volume = Math.max(0, Math.min(1, Number(msg.volume ?? 1)));
+    activeAudio = audio;
+
+    audio.onended = () => {
+      if (runId !== id) return;
+      if (progressTimer !== null) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+      }
+      if (activeUrl) {
+        URL.revokeObjectURL(activeUrl);
+        activeUrl = null;
+      }
+      activeAudio = null;
+      emitEvent(meta, { event: 'ended' });
+    };
+
+    audio.onerror = () => {
+      if (runId !== id) return;
+      emitEvent(meta, { event: 'error', error: 'Audio playback error.' });
+      stopCurrent();
+    };
+
+    await audio.play();
+    if (runId !== id) return;
+
+    progressTimer = setInterval(() => {
+      if (runId !== id || !activeAudio) return;
+      if (activeAudio.duration && Number.isFinite(activeAudio.duration) && activeAudio.duration > 0) {
+        emitEvent(meta, {
+          event: 'progress',
+          currentTime: activeAudio.currentTime,
+          duration: activeAudio.duration,
+        });
+      }
+    }, 65);
+  } catch (err) {
+    if (runId !== id) return;
+    emitEvent(meta, {
+      event: 'error',
+      error: err instanceof Error ? err.message : 'mesm-tts failed to synthesize.',
+    });
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.target !== 'offscreen') return;
+  if (msg.cmd === 'MESM_PLAY' || msg.cmd === 'MESM_PREVIEW') {
+    void handlePlay(msg);
+  } else if (msg.cmd === 'MESM_PAUSE') {
+    if (activeAudio) activeAudio.pause();
+  } else if (msg.cmd === 'MESM_RESUME') {
+    if (activeAudio) void activeAudio.play().catch(() => {});
+  } else if (msg.cmd === 'MESM_STOP') {
+    stopCurrent();
+  }
+});
+`;
+
   const backgroundJs = `// Cadence Read Aloud - Manifest V3 service worker
 const MENU_READ_SELECTION = 'cadence-read-selection';
 const MENU_READ_FROM_HERE = 'cadence-read-from-here';
 const MENU_READ_PAGE = 'cadence-read-page';
+const OFFSCREEN_URL = 'offscreen.html';
+let creatingOffscreen = null;
+
+async function ensureOffscreen() {
+  if (chrome.runtime.getContexts) {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT'],
+      documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+    });
+    if (existing.length > 0) return;
+  }
+  if (!creatingOffscreen) {
+    creatingOffscreen = chrome.offscreen
+      .createDocument({
+        url: OFFSCREEN_URL,
+        reasons: ['AUDIO_PLAYBACK'],
+        justification: 'Synthesize and play bundled mesm-tts WebAssembly audio offline.',
+      })
+      .catch(() => {})
+      .finally(() => {
+        creatingOffscreen = null;
+      });
+  }
+  await creatingOffscreen;
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -121,6 +321,26 @@ chrome.commands.onCommand.addListener(async (command) => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id) {
     sendToTab(tab.id, { type: 'CADENCE_TOGGLE' });
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type === 'CADENCE_MESM_CMD') {
+    const tabId = sender.tab?.id ?? msg.tabId ?? null;
+    ensureOffscreen().then(() => {
+      chrome.runtime.sendMessage({
+        target: 'offscreen',
+        cmd: msg.cmd,
+        tabId,
+        token: msg.token,
+        text: msg.text,
+        model: msg.model,
+        speed: msg.speed,
+        volume: msg.volume,
+      }).catch(() => {});
+    });
+  } else if (msg?.type === 'CADENCE_MESM_EVENT' && msg.tabId != null) {
+    chrome.tabs.sendMessage(msg.tabId, msg).catch(() => {});
   }
 });
 `;
@@ -177,6 +397,17 @@ chrome.commands.onCommand.addListener(async (command) => {
   background: #3b82f6;
 }
 
+#cadence-bar button.cadence-toggle-on {
+  background: rgba(37, 99, 235, 0.28);
+  color: #93c5fd;
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
+}
+
+#cadence-bar button.cadence-toggle-on:hover {
+  background: rgba(37, 99, 235, 0.4);
+  color: #ffffff;
+}
+
 #cadence-bar select {
   max-width: 170px;
   height: 30px;
@@ -187,17 +418,6 @@ chrome.commands.onCommand.addListener(async (command) => {
   color: #f1f5f9;
   color-scheme: dark;
   font-size: 12px;
-}
-
-#cadence-bar button.cadence-toggle-on {
-  background: rgba(37, 99, 235, 0.28);
-  color: #93c5fd;
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
-}
-
-#cadence-bar button.cadence-toggle-on:hover {
-  background: rgba(37, 99, 235, 0.4);
-  color: #ffffff;
 }
 
 #cadence-bar .cadence-meta {
@@ -217,7 +437,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   background-color: rgba(59, 130, 246, 0.08) !important;
 }
 
-/* Block-level fallback highlight (used when CSS Custom Highlight API is unavailable) */
+/* Block-level fallback highlight */
 .cadence-active-block {
   border-radius: 4px;
   transition: background-color 140ms ease;
@@ -293,13 +513,12 @@ chrome.commands.onCommand.addListener(async (command) => {
   let items = [];
   let currentIndex = 0;
   let currentWordIndex = -1;
+  let currentStops = [];
   let state = 'idle';
   let activeEl = null;
   let hoveredEl = null;
   let barEl = null;
   let highlightStyleEl = null;
-  let tinyAudio = null;
-  let tinyWordTimer = null;
   let browserWordTimer = null;
   let browserWordStartTimer = null;
   let lastContextPoint = null;
@@ -526,10 +745,6 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 
   function stopWordTimers() {
-    if (tinyWordTimer !== null) {
-      cancelAnimationFrame(tinyWordTimer);
-      tinyWordTimer = null;
-    }
     if (browserWordTimer !== null) {
       clearInterval(browserWordTimer);
       browserWordTimer = null;
@@ -540,14 +755,12 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
   }
 
-  function stopTinyAudio() {
-    stopWordTimers();
-    if (tinyAudio) {
-      tinyAudio.pause();
-      tinyAudio.onended = null;
-      tinyAudio.onerror = null;
-      tinyAudio = null;
-    }
+  function sendMesmCmd(cmd, extra = {}) {
+    chrome.runtime.sendMessage({
+      type: 'CADENCE_MESM_CMD',
+      cmd,
+      ...extra,
+    }).catch(() => {});
   }
 
   function clearBlockFallbackHighlight() {
@@ -626,23 +839,6 @@ chrome.commands.onCommand.addListener(async (command) => {
     applyHighlight(item, wordIndex, false);
   }
 
-  function startTinyWordSync(audio, item, token) {
-    stopWordTimers();
-    const stops = buildWordWeightStops(item.words);
-    if (!stops.length) return;
-
-    const tick = () => {
-      if (runToken !== token || state !== 'playing' || !tinyAudio) return;
-      if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
-        const progress = audio.currentTime / audio.duration;
-        const wIdx = findWordIndexAtProgress(stops, progress);
-        if (wIdx !== currentWordIndex) updateWordHighlight(item, wIdx);
-      }
-      tinyWordTimer = requestAnimationFrame(tick);
-    };
-    tinyWordTimer = requestAnimationFrame(tick);
-  }
-
   function isReadableBlock(el) {
     if (!el || !el.matches || !el.matches(BLOCK_SELECTOR)) return false;
     if (el.closest(IGNORE_SELECTOR)) return false;
@@ -662,7 +858,6 @@ chrome.commands.onCommand.addListener(async (command) => {
     const chunks = [];
     nodes.forEach((el) => {
       if (!isReadableBlock(el)) return;
-      // Avoid duplicating text from nested blocks (e.g. <p> inside <li>)
       if (el.querySelector('p, li, blockquote')) return;
       const textMap = buildNormalizedTextMap(el);
       if (textMap.text.length < 12) return;
@@ -750,7 +945,6 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
     const block = e.target.closest ? e.target.closest(BLOCK_SELECTOR) : null;
     if (!block || !isReadableBlock(block)) return;
-    // If clicked on a wrapper that contains readable children, skip
     if (block.querySelector('p, li, blockquote')) return;
 
     let targetIdx = findSentenceIndexForPoint(block, e.clientX, e.clientY);
@@ -794,7 +988,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       <span class="cadence-meta" data-role="rate">\${config.rate.toFixed(2)}×</span>
       <button data-action="faster" title="Faster">+</button>
       <select data-role="engine" aria-label="Engine">
-        <option value="tinytts">TinyTTS</option>
+        <option value="mesm">mesm-tts</option>
         <option value="browser">Browser</option>
       </select>
       <select data-role="voice" aria-label="Voice"></select>
@@ -827,9 +1021,9 @@ chrome.commands.onCommand.addListener(async (command) => {
     });
 
     barEl.querySelector('[data-role="voice"]').addEventListener('change', (e) => {
-      if (config.engineMode === 'tinytts') {
-        config.tinySpeaker = e.target.value;
-        chrome.storage.sync.set({ tinySpeaker: config.tinySpeaker });
+      if (config.engineMode === 'mesm') {
+        config.mesmModel = e.target.value;
+        chrome.storage.sync.set({ mesmModel: config.mesmModel });
       } else {
         config.voiceURI = e.target.value;
         chrome.storage.sync.set({ voiceURI: config.voiceURI });
@@ -846,19 +1040,19 @@ chrome.commands.onCommand.addListener(async (command) => {
   function populateVoiceSelect() {
     if (!barEl) return;
     const engineSelect = barEl.querySelector('[data-role="engine"]');
-    if (engineSelect) engineSelect.value = config.engineMode || 'tinytts';
+    if (engineSelect) engineSelect.value = config.engineMode || 'mesm';
     const select = barEl.querySelector('[data-role="voice"]');
     select.innerHTML = '';
 
-    if (config.engineMode === 'tinytts') {
+    if (config.engineMode === 'mesm') {
       [
-        { value: 'FEMALE', label: 'TinyTTS Female' },
-        { value: 'MALE', label: 'TinyTTS Male' },
-      ].forEach((s) => {
+        { value: 'v59_hq', label: 'Heart v5.9 HQ' },
+        { value: 'v59_turbo', label: 'Heart v5.9 Turbo' },
+      ].forEach((m) => {
         const opt = document.createElement('option');
-        opt.value = s.value;
-        opt.textContent = s.label;
-        if (s.value === (config.tinySpeaker || 'FEMALE')) opt.selected = true;
+        opt.value = m.value;
+        opt.textContent = m.label;
+        if (m.value === (config.mesmModel || 'v59_hq')) opt.selected = true;
         select.appendChild(opt);
       });
       return;
@@ -904,6 +1098,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 
   function speakBrowserItem(item, token) {
     stopWordTimers();
+    sendMesmCmd('MESM_STOP');
     window.speechSynthesis.cancel();
     const spokenText = normalizeForSpeech(item.text);
     const utterance = new SpeechSynthesisUtterance(spokenText);
@@ -972,48 +1167,22 @@ chrome.commands.onCommand.addListener(async (command) => {
     }, 25);
   }
 
-  async function speakTinyItem(item, token) {
+  function speakMesmItem(item, token) {
+    stopWordTimers();
+    window.speechSynthesis.cancel();
     currentWordIndex = 0;
+    currentStops = buildWordWeightStops(item.words);
     applyHighlight(item, 0, true);
     state = 'playing';
     syncBar();
 
-    try {
-      const apiUrl = (config.tinyApiUrl || '').trim();
-      if (!apiUrl) throw new Error('No TinyTTS URL configured');
-      const res = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: normalizeForSpeech(item.text),
-          speaker: config.tinySpeaker || 'FEMALE',
-          speed: Number(config.rate) || 1.0,
-        }),
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
-      if (runToken !== token || state !== 'playing') return;
-
-      const url = URL.createObjectURL(blob);
-      tinyAudio = new Audio(url);
-      tinyAudio.volume = Math.max(0, Math.min(1, Number(config.volume) || 1));
-      tinyAudio.onended = () => {
-        stopWordTimers();
-        URL.revokeObjectURL(url);
-        advanceToNext(token);
-      };
-      tinyAudio.onerror = () => {
-        stopWordTimers();
-        URL.revokeObjectURL(url);
-        if (runToken === token && state === 'playing') speakBrowserItem(item, token);
-      };
-      await tinyAudio.play();
-      if (runToken === token && state === 'playing') {
-        startTinyWordSync(tinyAudio, item, token);
-      }
-    } catch {
-      if (runToken === token && state === 'playing') speakBrowserItem(item, token);
-    }
+    sendMesmCmd('MESM_PLAY', {
+      token,
+      text: normalizeForSpeech(item.text),
+      model: config.mesmModel || 'v59_hq',
+      speed: Number(config.rate) || 1.0,
+      volume: Math.max(0, Math.min(1, Number(config.volume ?? 1))),
+    });
   }
 
   function speakCurrent() {
@@ -1023,11 +1192,12 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
     runToken += 1;
     const token = runToken;
-    stopTinyAudio();
+    stopWordTimers();
+    sendMesmCmd('MESM_STOP');
     window.speechSynthesis.cancel();
     const item = items[currentIndex];
-    if (config.engineMode === 'tinytts') {
-      speakTinyItem(item, token);
+    if (config.engineMode === 'mesm') {
+      speakMesmItem(item, token);
     } else {
       speakBrowserItem(item, token);
     }
@@ -1042,18 +1212,14 @@ chrome.commands.onCommand.addListener(async (command) => {
   function togglePlayPause() {
     if (state === 'playing') {
       stopWordTimers();
-      if (tinyAudio) tinyAudio.pause();
+      if (config.engineMode === 'mesm') sendMesmCmd('MESM_PAUSE');
       else window.speechSynthesis.pause();
       state = 'paused';
       syncBar();
     } else if (state === 'paused') {
       state = 'playing';
-      if (tinyAudio) {
-        tinyAudio.play();
-        if (items[currentIndex]) startTinyWordSync(tinyAudio, items[currentIndex], runToken);
-      } else {
-        window.speechSynthesis.resume();
-      }
+      if (config.engineMode === 'mesm') sendMesmCmd('MESM_RESUME');
+      else window.speechSynthesis.resume();
       syncBar();
     } else {
       startPage();
@@ -1062,7 +1228,8 @@ chrome.commands.onCommand.addListener(async (command) => {
 
   function stopAndClose() {
     runToken += 1;
-    stopTinyAudio();
+    stopWordTimers();
+    sendMesmCmd('MESM_STOP');
     window.speechSynthesis.cancel();
     state = 'idle';
     currentWordIndex = -1;
@@ -1151,6 +1318,18 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (msg?.type === 'CADENCE_READ_SELECTION') startSelection();
     if (msg?.type === 'CADENCE_TOGGLE') togglePlayPause();
     if (msg?.type === 'CADENCE_STOP') stopAndClose();
+    if (msg?.type === 'CADENCE_MESM_EVENT') {
+      if (msg.token !== runToken || state !== 'playing') return;
+      const item = items[currentIndex];
+      if (msg.event === 'progress' && item && msg.duration > 0) {
+        const idx = findWordIndexAtProgress(currentStops, msg.currentTime / msg.duration);
+        updateWordHighlight(item, idx);
+      } else if (msg.event === 'ended') {
+        advanceToNext(msg.token);
+      } else if (msg.event === 'error' && item) {
+        speakBrowserItem(item, msg.token);
+      }
+    }
     if (msg?.type === 'CADENCE_SETTINGS_UPDATED') {
       config = { ...config, ...msg.settings };
       ensureHighlightStyles();
@@ -1162,7 +1341,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       if (
         state === 'playing' &&
         (msg.settings.engineMode !== undefined ||
-          msg.settings.tinySpeaker !== undefined ||
+          msg.settings.mesmModel !== undefined ||
           msg.settings.voiceURI !== undefined ||
           msg.settings.rate !== undefined ||
           msg.settings.pitch !== undefined)
@@ -1190,7 +1369,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   <body>
     <header>
       <h1>Cadence</h1>
-      <span class="sub">TinyTTS · Free</span>
+      <span class="sub">mesm-tts · Offline</span>
     </header>
 
     <div class="actions">
@@ -1201,19 +1380,18 @@ chrome.commands.onCommand.addListener(async (command) => {
     <div class="field">
       <label>Voice engine</label>
       <div class="seg" role="group" aria-label="Voice engine">
-        <button id="engine-tiny" type="button" class="seg-btn active">TinyTTS</button>
+        <button id="engine-mesm" type="button" class="seg-btn active">mesm-tts</button>
         <button id="engine-browser" type="button" class="seg-btn">Browser</button>
       </div>
     </div>
 
-    <div class="field" id="tiny-wrap">
-      <label for="tiny-speaker">TinyTTS speaker (44.1 kHz)</label>
-      <select id="tiny-speaker">
-        <option value="FEMALE">TinyTTS Female</option>
-        <option value="MALE">TinyTTS Male</option>
+    <div class="field" id="mesm-wrap">
+      <label for="mesm-model">mesm-tts model (local WebAssembly)</label>
+      <select id="mesm-model">
+        <option value="v59_hq">Heart v5.9 HQ (1.06 MB)</option>
+        <option value="v59_turbo">Heart v5.9 Turbo (0.66 MB · Fastest)</option>
       </select>
-      <input id="tiny-url" type="url" placeholder="TinyTTS /api/tts endpoint" />
-      <p class="hint">Plays inline on any webpage via /api/tts with automatic Browser fallback.</p>
+      <p class="hint">Bundled directly inside the extension. Works 100% offline with zero server needed.</p>
     </div>
 
     <div class="field hidden" id="browser-wrap">
@@ -1353,8 +1531,7 @@ label {
   margin-bottom: 4px;
 }
 select,
-input[type="range"],
-input[type="url"] {
+input[type="range"] {
   width: 100%;
 }
 select {
@@ -1365,16 +1542,6 @@ select {
   background: #111827;
   color: #f1f5f9;
   font-size: 12px;
-}
-input[type="url"] {
-  height: 30px;
-  margin-top: 6px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid #334155;
-  background: #111827;
-  color: #f1f5f9;
-  font-size: 11px;
 }
 input[type="range"],
 input[type="checkbox"] {
@@ -1458,12 +1625,11 @@ const NATURAL_RE = /natural|neural|multilingual|online|aria|jenny|guy|ava|andrew
 const ENHANCED_RE = /enhanced|premium|google uk english female|google us english|google|samantha|daniel|moira|tessa|karen/i;
 const ROBOTIC_RE = /microsoft david|microsoft zira|microsoft mark|microsoft richard|microsoft linda|espeak|festival|compact|zarvox|fred|albert|ralph|bruce/i;
 
-const engineTinyBtn = document.getElementById('engine-tiny');
+const engineMesmBtn = document.getElementById('engine-mesm');
 const engineBrowserBtn = document.getElementById('engine-browser');
-const tinyWrap = document.getElementById('tiny-wrap');
+const mesmWrap = document.getElementById('mesm-wrap');
 const browserWrap = document.getElementById('browser-wrap');
-const tinySpeakerEl = document.getElementById('tiny-speaker');
-const tinyUrlEl = document.getElementById('tiny-url');
+const mesmModelEl = document.getElementById('mesm-model');
 const voiceEl = document.getElementById('voice');
 const rateEl = document.getElementById('rate');
 const rateVal = document.getElementById('rate-val');
@@ -1490,11 +1656,11 @@ function voiceScore(v) {
 }
 
 function syncEngineUI() {
-  const isTiny = current.engineMode === 'tinytts';
-  engineTinyBtn.classList.toggle('active', isTiny);
-  engineBrowserBtn.classList.toggle('active', !isTiny);
-  tinyWrap.classList.toggle('hidden', !isTiny);
-  browserWrap.classList.toggle('hidden', isTiny);
+  const isMesm = current.engineMode === 'mesm';
+  engineMesmBtn.classList.toggle('active', isMesm);
+  engineBrowserBtn.classList.toggle('active', !isMesm);
+  mesmWrap.classList.toggle('hidden', !isMesm);
+  browserWrap.classList.toggle('hidden', isMesm);
 }
 
 function populateVoices() {
@@ -1530,8 +1696,7 @@ function save(partial) {
 
 chrome.storage.sync.get(DEFAULT_CONFIG, (saved) => {
   current = { ...DEFAULT_CONFIG, ...saved };
-  tinySpeakerEl.value = current.tinySpeaker || 'FEMALE';
-  tinyUrlEl.value = current.tinyApiUrl || '';
+  mesmModelEl.value = current.mesmModel || 'v59_hq';
   rateEl.value = current.rate;
   rateVal.textContent = formatRate(current.rate);
   pitchEl.value = current.pitch;
@@ -1546,16 +1711,15 @@ chrome.storage.sync.get(DEFAULT_CONFIG, (saved) => {
 
 window.speechSynthesis.addEventListener('voiceschanged', populateVoices);
 
-engineTinyBtn.addEventListener('click', () => {
-  save({ engineMode: 'tinytts' });
+engineMesmBtn.addEventListener('click', () => {
+  save({ engineMode: 'mesm' });
   syncEngineUI();
 });
 engineBrowserBtn.addEventListener('click', () => {
   save({ engineMode: 'browser' });
   syncEngineUI();
 });
-tinySpeakerEl.addEventListener('change', () => save({ tinySpeaker: tinySpeakerEl.value }));
-tinyUrlEl.addEventListener('change', () => save({ tinyApiUrl: tinyUrlEl.value.trim() }));
+mesmModelEl.addEventListener('change', () => save({ mesmModel: mesmModelEl.value }));
 voiceEl.addEventListener('change', () => save({ voiceURI: voiceEl.value }));
 rateEl.addEventListener('input', () => {
   rateVal.textContent = formatRate(rateEl.value);
@@ -1580,28 +1744,17 @@ document.getElementById('read-selection').addEventListener('click', () => {
   window.close();
 });
 
-document.getElementById('test-voice').addEventListener('click', async () => {
-  if (current.engineMode === 'tinytts' && (current.tinyApiUrl || '').trim()) {
-    try {
-      const res = await fetch(current.tinyApiUrl.trim(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: 'The difference lives in tiny pauses and clear pacing.',
-          speaker: current.tinySpeaker || 'FEMALE',
-          speed: Number(current.rate) || 1.0,
-        }),
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
-      return;
-    } catch {
-      // Fallback to browser voice preview
-    }
+document.getElementById('test-voice').addEventListener('click', () => {
+  if (current.engineMode === 'mesm') {
+    chrome.runtime.sendMessage({
+      type: 'CADENCE_MESM_CMD',
+      cmd: 'MESM_PREVIEW',
+      text: 'The difference lives in tiny pauses and clear pacing.',
+      model: current.mesmModel || 'v59_hq',
+      speed: Number(current.rate) || 1.0,
+      volume: Math.max(0, Math.min(1, Number(current.volume ?? 1))),
+    }).catch(() => {});
+    return;
   }
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance('The difference lives in tiny pauses and clear pacing.');
@@ -1615,13 +1768,13 @@ document.getElementById('test-voice').addEventListener('click', async () => {
 
   const readmeMd = `# Cadence - Free Read Aloud Chrome Extension
 
-Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU dictionary) streamed inline via \`/api/tts\`, click-to-read paragraph jumping, sentence + word highlighting, and offline **Browser** voice fallback.
+Manifest V3 Chrome extension with **mesm-tts** (Heart v5.9 HQ & Turbo WebAssembly, bundled in \`mesm/\`) running **100% offline** inside Chrome, plus click-to-read paragraph jumping, sentence + word highlighting, and Browser voice fallback.
 
 ## Features
 
-- **Click to read**: While the floating bar is open, hover and click any paragraph or sentence to jump right there and reread from that point. You can also right-click any paragraph and pick **Read from this paragraph**.
-- **Sentence & word highlighter**: Synced live to TinyTTS audio and Browser speech boundaries (choose **Sentence & Word**, **Sentence only**, **Word only**, or **Underline** in 4 colors).
-- **Adjustable speed**: 0.5× to 3.0× with instant replay.
+- **Offline mesm-tts**: Runs locally in an MV3 offscreen document using pure WebAssembly (no GPU, no server, no API key, works even on strict-CSP sites like Gmail and GitHub).
+- **Click to read**: Hover and click any paragraph or sentence while the floating bar is open (or right-click -> **Read from this paragraph**) to jump straight there and reread from that point.
+- **Sentence & word highlighter**: Live CSS Custom Highlight API highlighting synced to mesm-tts audio and Browser speech boundaries.
 
 ## Quick Install (Chrome, Edge, Brave, Arc)
 
@@ -1636,19 +1789,31 @@ Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU d
     {
       path: 'manifest.json',
       language: 'json',
-      description: 'Manifest V3 permissions, icons, context menu, and keyboard shortcut.',
+      description: 'Manifest V3 config with offscreen permission and wasm-unsafe-eval CSP for offline mesm-tts.',
       content: manifestJson,
+    },
+    {
+      path: 'offscreen.html',
+      language: 'html',
+      description: 'Hidden MV3 offscreen document hosting the mesm-tts WebAssembly engine.',
+      content: offscreenHtml,
+    },
+    {
+      path: 'offscreen.js',
+      language: 'javascript',
+      description: 'Runs bundled mesm-tts locally, plays WAV audio CSP-safely, and streams word-sync progress.',
+      content: offscreenJs,
     },
     {
       path: 'background.js',
       language: 'javascript',
-      description: 'Service worker wiring Read from paragraph, Read selection, and Alt+Shift+R.',
+      description: 'Service worker managing offscreen mesm-tts audio, context menus, and Alt+Shift+R.',
       content: backgroundJs,
     },
     {
       path: 'content.js',
       language: 'javascript',
-      description: 'Click-to-read jumping, sentence/word CSS highlighter, TinyTTS inline audio, and Browser fallback.',
+      description: 'Click-to-read jumping, sentence/word CSS highlighter, mesm-tts relay, and Browser fallback.',
       content: contentJs,
     },
     {
@@ -1660,7 +1825,7 @@ Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU d
     {
       path: 'popup.html',
       language: 'html',
-      description: 'Toolbar popup with TinyTTS/Browser switch, highlighter style/color, and click-to-read toggle.',
+      description: 'Toolbar popup with mesm-tts/Browser switch, HQ/Turbo selector, highlighter, and click-to-read.',
       content: popupHtml,
     },
     {
@@ -1672,7 +1837,7 @@ Manifest V3 Chrome extension featuring **TinyTTS** (1.6M params, 44.1 kHz, CMU d
     {
       path: 'popup.js',
       language: 'javascript',
-      description: 'Handles TinyTTS speaker switching, highlight preferences, and chrome.storage.sync.',
+      description: 'Handles offline mesm-tts model switching, highlight preferences, and chrome.storage.sync.',
       content: popupJs,
     },
     {
@@ -1750,6 +1915,23 @@ export async function downloadExtensionZip(settings: ReaderSettings): Promise<vo
   files.forEach((file) => {
     zip.file(file.path, file.content);
   });
+
+  // Bundle the local mesm-tts Heart v5.9 WebAssembly runtime & models so the extension works 100% offline
+  const mesmFolder = zip.folder('mesm');
+  if (mesmFolder) {
+    const mesmAssets = await Promise.all(
+      MESM_BUNDLE_FILES.map(async (relPath) => {
+        const res = await fetch(`/mesm-tts/v5/${relPath}`);
+        if (!res.ok) {
+          throw new Error(`Failed to bundle mesm-tts asset: ${relPath}`);
+        }
+        return { relPath, data: await res.arrayBuffer() };
+      })
+    );
+    mesmAssets.forEach(({ relPath, data }) => {
+      mesmFolder.file(relPath, data);
+    });
+  }
 
   const iconsFolder = zip.folder('icons');
   if (iconsFolder) {

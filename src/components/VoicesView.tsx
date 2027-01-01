@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Check, Play, Search, Square, Star } from 'lucide-react';
-import type { ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
-import { TINY_VOICES } from '../types';
+import type { MesmModelId, ReaderSettings, VoiceInfo } from '../types';
+import { MESM_VOICES } from '../types';
 
 interface VoicesViewProps {
   voices: VoiceInfo[];
   settings: ReaderSettings;
   previewingVoiceURI: string | null;
-  onSelectTinyVoice: (speaker: TinySpeaker) => void;
-  onPreviewTinyVoice: (speaker: TinySpeaker, sampleText?: string) => void;
+  onSelectMesmVoice: (model: MesmModelId) => void;
+  onPreviewMesmVoice: (model: MesmModelId, sampleText?: string) => void;
   onSelectVoice: (voiceURI: string) => void;
   onToggleFavorite: (voiceURI: string) => void;
   onPreviewVoice: (voiceURI: string, sampleText?: string) => void;
@@ -22,8 +22,8 @@ export function VoicesView({
   voices,
   settings,
   previewingVoiceURI,
-  onSelectTinyVoice,
-  onPreviewTinyVoice,
+  onSelectMesmVoice,
+  onPreviewMesmVoice,
   onSelectVoice,
   onToggleFavorite,
   onPreviewVoice,
@@ -87,12 +87,12 @@ export function VoicesView({
             Free Voices
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            TinyTTS (1.6M params, 44.1 kHz, full CMU dictionary) runs on the server with zero browser download, and Browser voices stay available offline.
+            mesm-tts (Heart v5.9 WebAssembly, under 1.1 MB) runs locally in your browser and Chrome extension with zero server needed—plus Browser voices stay available offline.
           </p>
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-          {TINY_VOICES.length} TinyTTS · {voices.length} browser ({recommendedCount} enhanced)
+          {MESM_VOICES.length} mesm-tts · {voices.length} browser ({recommendedCount} enhanced)
         </div>
       </div>
 
@@ -133,14 +133,14 @@ export function VoicesView({
         </div>
       </div>
 
-      {/* TinyTTS Section */}
+      {/* mesm-tts Section */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
-            TinyTTS Voices (Default)
+            mesm-tts Voices (Default · Local WASM)
           </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            1.6M params · 44.1 kHz · CMU dictionary (pronounces “lives” properly as /lɪvz/)
+            0.66–1.06 MB · 24 kHz · Context-aware heteronyms (“lives” verb /lɪvz/ vs noun /laɪvz/)
           </span>
         </div>
 
@@ -150,20 +150,21 @@ export function VoicesView({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 text-xs font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-4">Voice</th>
-                  <th className="py-3 px-4">Accent</th>
+                  <th className="py-3 px-4">Size</th>
+                  <th className="py-3 px-4">Speed</th>
                   <th className="py-3 px-4">Details</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                {TINY_VOICES.map((tv) => {
+                {MESM_VOICES.map((mv) => {
                   const isSelected =
-                    settings.engineMode === 'tinytts' && settings.tinySpeaker === tv.id;
-                  const isPreviewing = previewingVoiceURI === `tiny:${tv.id}`;
+                    settings.engineMode === 'mesm' && settings.mesmModel === mv.id;
+                  const isPreviewing = previewingVoiceURI === `mesm:${mv.id}`;
 
                   return (
                     <tr
-                      key={tv.id}
+                      key={mv.id}
                       className={`transition-colors ${
                         isSelected
                           ? 'bg-blue-50/60 dark:bg-blue-950/30'
@@ -171,15 +172,21 @@ export function VoicesView({
                       }`}
                     >
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {tv.name}
-                        </span>
+                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                          {mv.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {mv.accent}
+                        </div>
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {tv.accent}
+                      <td className="py-3 px-4 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {mv.sizeLabel}
+                      </td>
+                      <td className="py-3 px-4 text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                        {mv.speedLabel}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400">
-                        {tv.description}
+                        {mv.description}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-end gap-2">
@@ -188,7 +195,7 @@ export function VoicesView({
                             onClick={() =>
                               isPreviewing
                                 ? onStopPreview()
-                                : onPreviewTinyVoice(tv.id, testPhrase)
+                                : onPreviewMesmVoice(mv.id, testPhrase)
                             }
                             className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
                           >
@@ -207,7 +214,7 @@ export function VoicesView({
 
                           <button
                             type="button"
-                            onClick={() => onSelectTinyVoice(tv.id)}
+                            onClick={() => onSelectMesmVoice(mv.id)}
                             className={`h-8 px-3 inline-flex items-center gap-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-blue-600 text-white'
@@ -300,7 +307,7 @@ export function VoicesView({
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {voices.length === 0
-                  ? 'Use TinyTTS voices above, or open in Chrome, Edge, or Safari for OS voices.'
+                  ? 'Use mesm-tts voices above, or open in Chrome, Edge, or Safari for OS voices.'
                   : 'Try clearing the search box or switching to All voices.'}
               </p>
               {voices.length > 0 && (

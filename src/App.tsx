@@ -15,16 +15,17 @@ import { VoicesView } from './components/VoicesView';
 import { ExtensionView } from './components/ExtensionView';
 import { InstallView } from './components/InstallView';
 
-const STORAGE_KEY = 'cadence_reader_settings_v4';
+const STORAGE_KEY = 'cadence_reader_settings_v5';
 const LEGACY_STORAGE_KEYS = [
+  'cadence_reader_settings_v4',
   'cadence_reader_settings_v3',
   'cadence_reader_settings_v2',
   'cadence_reader_settings_v1',
 ];
 
 const DEFAULT_SETTINGS: ReaderSettings = {
-  engineMode: 'tinytts',
-  tinySpeaker: 'FEMALE',
+  engineMode: 'mesm',
+  mesmModel: 'v59_hq',
   smoothText: true,
   rate: 1.0,
   pitch: 0.98,
@@ -49,8 +50,8 @@ function loadSavedSettings(): ReaderSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
-        engineMode: parsed.engineMode === 'browser' ? 'browser' : 'tinytts',
-        tinySpeaker: parsed.tinySpeaker === 'MALE' ? 'MALE' : 'FEMALE',
+        engineMode: parsed.engineMode === 'browser' ? 'browser' : 'mesm',
+        mesmModel: parsed.mesmModel === 'v59_turbo' ? 'v59_turbo' : 'v59_hq',
         favoriteVoiceURIs: Array.isArray(parsed.favoriteVoiceURIs)
           ? parsed.favoriteVoiceURIs
           : [],
@@ -89,7 +90,7 @@ export default function App() {
   const [activeDocId, setActiveDocId] = useState<string>(SAMPLE_DOCUMENTS[0].id);
   const [customTitle, setCustomTitle] = useState<string>('My Pasted Text');
   const [customText, setCustomText] = useState<string>(
-    'Paste any article, email, newsletter, or study notes here to hear it read aloud with TinyTTS and live word highlighting.'
+    'Paste any article, email, newsletter, or study notes here to hear it read aloud with mesm-tts and live word highlighting.'
   );
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -255,11 +256,11 @@ export default function App() {
             voices={engine.voices}
             settings={settings}
             previewingVoiceURI={engine.previewingVoiceURI}
-            onSelectTinyVoice={(tinySpeaker) => {
-              handleUpdateSettings({ engineMode: 'tinytts', tinySpeaker }, true);
-              showToast(`TinyTTS ${tinySpeaker === 'MALE' ? 'Male' : 'Female'} selected`);
+            onSelectMesmVoice={(mesmModel) => {
+              handleUpdateSettings({ engineMode: 'mesm', mesmModel }, true);
+              showToast(`mesm-tts ${mesmModel === 'v59_turbo' ? 'Turbo' : 'HQ'} selected`);
             }}
-            onPreviewTinyVoice={engine.previewTinyVoice}
+            onPreviewMesmVoice={engine.previewMesmVoice}
             onSelectVoice={(voiceURI) => {
               handleUpdateSettings({ engineMode: 'browser', voiceURI }, true);
               showToast('Browser voice selected');
@@ -277,8 +278,8 @@ export default function App() {
             voices={engine.voices}
             onUpdateSettings={handleUpdateSettings}
             onPreviewVoice={(voiceURI) =>
-              settings.engineMode === 'tinytts'
-                ? engine.previewTinyVoice(settings.tinySpeaker)
+              settings.engineMode === 'mesm'
+                ? engine.previewMesmVoice(settings.mesmModel)
                 : engine.previewVoice(voiceURI)
             }
             onDownload={handleDownloadExtension}
@@ -300,7 +301,7 @@ export default function App() {
 
       <footer className="mt-12 border-t border-slate-200 dark:border-slate-800 py-6">
         <div className="max-w-[1280px] mx-auto px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>Cadence — Free TinyTTS Read Aloud & Chrome Extension Builder</span>
+          <span>Cadence — Free mesm-tts Read Aloud & Chrome Extension Builder</span>
           <button
             type="button"
             onClick={() => setActiveTab('install')}

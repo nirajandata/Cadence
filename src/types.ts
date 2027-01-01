@@ -1,8 +1,8 @@
 export type AppTab = 'reader' | 'voices' | 'extension' | 'install';
 
-export type SpeechEngineMode = 'tinytts' | 'browser';
+export type SpeechEngineMode = 'mesm' | 'browser';
 
-export type TinySpeaker = 'FEMALE' | 'MALE';
+export type MesmModelId = 'v59_hq' | 'v59_turbo';
 
 export type HighlightMode = 'sentence-and-word' | 'sentence' | 'word' | 'underline';
 
@@ -25,34 +25,37 @@ export interface VoiceInfo {
   isDefault: boolean;
 }
 
-export interface TinyVoiceInfo {
-  id: TinySpeaker;
+export interface MesmVoiceInfo {
+  id: MesmModelId;
   name: string;
   accent: string;
-  gender: 'Female' | 'Male';
+  sizeLabel: string;
+  speedLabel: string;
   description: string;
 }
 
-export const TINY_VOICES: TinyVoiceInfo[] = [
+export const MESM_VOICES: MesmVoiceInfo[] = [
   {
-    id: 'FEMALE',
-    name: 'TinyTTS Female',
-    accent: 'American English',
-    gender: 'Female',
-    description: '44.1 kHz lightweight neural voice (1.6M params · CMU dictionary pronunciation)',
+    id: 'v59_hq',
+    name: 'Heart v5.9 HQ',
+    accent: 'US English · Female',
+    sizeLabel: '1.06 MB',
+    speedLabel: '~50×–1,200× RT',
+    description: 'Higher quality WebAssembly voice (24 kHz, built-in PLX3 phonemizer, runs offline in browser & extension)',
   },
   {
-    id: 'MALE',
-    name: 'TinyTTS Male',
-    accent: 'American English',
-    gender: 'Male',
-    description: '44.1 kHz lightweight neural voice (1.6M params · crisp CPU synthesis)',
+    id: 'v59_turbo',
+    name: 'Heart v5.9 Turbo',
+    accent: 'US English · Female',
+    sizeLabel: '0.66 MB',
+    speedLabel: '~240×–1,641× RT',
+    description: 'Ultra-fast WebAssembly voice (24 kHz, instant synthesis in ~11 ms per sentence, runs offline)',
   },
 ];
 
 export interface ReaderSettings {
   engineMode: SpeechEngineMode;
-  tinySpeaker: TinySpeaker;
+  mesmModel: MesmModelId;
   smoothText: boolean;
   rate: number;
   pitch: number;

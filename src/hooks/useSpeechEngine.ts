@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReaderSettings, SentenceSpan, TinySpeaker, VoiceInfo } from '../types';
+import type { MesmModelId, ReaderSettings, SentenceSpan, VoiceInfo } from '../types';
+import { synthesizeMesmBlob } from '../utils/mesmClient';
 import {
   findWordIndexAtChar,
   normalizeForSpeech,
@@ -13,6 +14,31 @@ interface UseSpeechEngineOptions {
   text: string;
   settings: ReaderSettings;
   onVoiceAutoSelect?: (voiceURI: string) => void;
+}
+
+function buildWordWeightStops(words: Array<{ word: string }>): number[] {
+  if (words.length === 0) return [];
+  const weights = words.map((w) => {
+    let wt = Math.max(1.5, w.word.length * 0.85 + 1.2);
+    if (/[,;:]$/.test(w.word)) wt += 2.2;
+    if (/[.!?]["'”’)]*$/.test(w.word)) wt += 3.0;
+    return wt;
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  return weights.map((wt) => {
+    acc += wt / total;
+    return acc;
+  });
+}
+
+function findWordIndexAtProgress(stops: number[], progress: number): number {
+  if (stops.length === 0) return -1;
+  const p = Math.max(0, Math.min(0.9999, progress));
+  for (let i = 0; i < stops.length; i += 1) {
+    if (p <= stops[i]) return i;
+  }
+  return stops.length - 1;
 }
 
 export function useSpeechEngine({
@@ -42,6 +68,7 @@ export function useSpeechEngine({
   const sentencesRef = useRef<SentenceSpan[]>(sentences);
   const boundarySeenRef = useRef<boolean>(false);
   const fallbackTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
   const sentenceDelayTimerRef = useRef<number | null>(null);
   const runTokenRef = useRef<number>(0);
 
@@ -61,6 +88,10 @@ export function useSpeechEngine({
       window.clearInterval(fallbackTimerRef.current);
       fallbackTimerRef.current = null;
     }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     if (sentenceDelayTimerRef.current !== null) {
       window.clearTimeout(sentenceDelayTimerRef.current);
       sentenceDelayTimerRef.current = null;
@@ -70,7 +101,6 @@ export function useSpeechEngine({
   const stopAudioEls = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.ontimeupdate = null;
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
       audioRef.current = null;
@@ -139,13 +169,13 @@ export function useSpeechEngine({
     };
   }, [clearTimers, stopAudioEls, isBrowserSpeechSupported]);
 
-  const fetchTinyTTSUrl = useCallback(
-    async (sentenceText: string, speaker: TinySpeaker, speed: number): Promise<string> => {
+  const fetchMesmAudioUrl = useCallback(
+    async (sentenceText: string, model: MesmModelId, speed: number): Promise<string> => {
       const spoken = settingsRef.current.smoothText
         ? normalizeForSpeech(sentenceText)
         : sentenceText;
       const bucketSpeed = Math.max(0.5, Math.min(3.0, Math.round(speed * 20) / 20));
-      const key = `${speaker}::${bucketSpeed.toFixed(2)}::${spoken}`;
+      const key = `${model}::${bucketSpeed.toFixed(2)}::${spoken}`;
 
       const cached = audioCacheRef.current.get(key);
       if (cached) return cached;
@@ -153,18 +183,8 @@ export function useSpeechEngine({
       const existing = inflightRef.current.get(key);
       if (existing) return existing;
 
-      const req = fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: spoken,
-          speaker,
-          speed: bucketSpeed,
-        }),
-      })
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
+      const req = synthesizeMesmBlob(spoken, model, bucketSpeed)
+        .then((blob) => {
           const url = URL.createObjectURL(blob);
           audioCacheRef.current.set(key, url);
           return url;
@@ -175,6 +195,37 @@ export function useSpeechEngine({
 
       inflightRef.current.set(key, req);
       return req;
+    },
+    []
+  );
+
+  const startWordRaf = useCallback(
+    (audio: HTMLAudioElement, sentence: SentenceSpan, token: number) => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+      const stops = buildWordWeightStops(sentence.words);
+      let lastIdx = -1;
+
+      const tick = () => {
+        if (
+          runTokenRef.current !== token ||
+          statusRef.current !== 'playing' ||
+          audioRef.current !== audio
+        ) {
+          return;
+        }
+        if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
+          const idx = findWordIndexAtProgress(stops, audio.currentTime / audio.duration);
+          if (idx !== lastIdx) {
+            lastIdx = idx;
+            setCurrentWordIndex(idx);
+          }
+        }
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
+
+      rafRef.current = window.requestAnimationFrame(tick);
     },
     []
   );
@@ -305,7 +356,7 @@ export function useSpeechEngine({
     [clearTimers, isBrowserSpeechSupported, stopAudioEls]
   );
 
-  const speakTinySentence = useCallback(
+  const speakMesmSentence = useCallback(
     async (index: number, token: number) => {
       const list = sentencesRef.current;
       if (index < 0 || index >= list.length) {
@@ -331,9 +382,9 @@ export function useSpeechEngine({
       const activeSettings = settingsRef.current;
 
       try {
-        const audioUrl = await fetchTinyTTSUrl(
+        const audioUrl = await fetchMesmAudioUrl(
           sentence.text,
-          activeSettings.tinySpeaker,
+          activeSettings.mesmModel,
           activeSettings.rate
         );
         if (runTokenRef.current !== token) {
@@ -346,34 +397,27 @@ export function useSpeechEngine({
         audio.volume = Math.max(0, Math.min(1, settingsRef.current.volume));
         audioRef.current = audio;
 
-        // Pre-buffer the next sentence while current audio plays
+        // Pre-buffer the next sentence so transitions are instant
         const nextIdx = index + 1;
         if (nextIdx < sentencesRef.current.length) {
-          fetchTinyTTSUrl(
+          fetchMesmAudioUrl(
             sentencesRef.current[nextIdx].text,
-            settingsRef.current.tinySpeaker,
+            settingsRef.current.mesmModel,
             settingsRef.current.rate
           ).catch(() => {
-            // Silently ignore prefetch failures; handled when turn arrives
+            // Silently ignore prefetch failures
           });
         }
 
-        audio.ontimeupdate = () => {
-          if (runTokenRef.current !== token || !audio.duration) return;
-          const progress = audio.currentTime / audio.duration;
-          const wordCount = Math.max(1, sentence.words.length);
-          const idx = Math.min(wordCount - 1, Math.floor(progress * wordCount));
-          setCurrentWordIndex(idx);
-        };
-
         audio.onended = () => {
+          clearTimers();
           if (runTokenRef.current !== token || statusRef.current !== 'playing') return;
           const next = index + 1;
           if (next < sentencesRef.current.length) {
             const delay = Math.max(0, settingsRef.current.pauseBetweenSentencesMs);
             sentenceDelayTimerRef.current = window.setTimeout(() => {
               if (runTokenRef.current === token && statusRef.current === 'playing') {
-                void speakTinySentence(next, token);
+                void speakMesmSentence(next, token);
               }
             }, delay);
           } else {
@@ -384,20 +428,24 @@ export function useSpeechEngine({
         };
 
         audio.onerror = () => {
+          clearTimers();
           if (runTokenRef.current !== token) return;
-          setError('TinyTTS audio playback failed. Falling back to Browser voices.');
+          setError('mesm-tts playback failed. Falling back to Browser voices.');
           speakBrowserSentence(index, token);
         };
 
         await audio.play();
+        if (runTokenRef.current === token && statusRef.current === 'playing') {
+          startWordRaf(audio, sentence, token);
+        }
       } catch {
         if (runTokenRef.current !== token) return;
         setIsSynthesizing(false);
-        setError('TinyTTS server was unreachable. Switched to Browser voice.');
+        setError('mesm-tts could not start in this browser. Switched to Browser voice.');
         speakBrowserSentence(index, token);
       }
     },
-    [clearTimers, fetchTinyTTSUrl, speakBrowserSentence, stopAudioEls]
+    [clearTimers, fetchMesmAudioUrl, speakBrowserSentence, startWordRaf, stopAudioEls]
   );
 
   const playFromSentence = useCallback(
@@ -412,8 +460,8 @@ export function useSpeechEngine({
         window.speechSynthesis.cancel();
       }
 
-      if (settingsRef.current.engineMode === 'tinytts') {
-        void speakTinySentence(clamped, token);
+      if (settingsRef.current.engineMode === 'mesm') {
+        void speakMesmSentence(clamped, token);
       } else {
         window.setTimeout(() => {
           if (runTokenRef.current === token) {
@@ -422,19 +470,27 @@ export function useSpeechEngine({
         }, 25);
       }
     },
-    [clearTimers, isBrowserSpeechSupported, speakBrowserSentence, speakTinySentence, stopAudioEls]
+    [clearTimers, isBrowserSpeechSupported, speakBrowserSentence, speakMesmSentence, stopAudioEls]
   );
 
   const togglePlayPause = useCallback(() => {
-    if (settingsRef.current.engineMode === 'tinytts') {
+    if (settingsRef.current.engineMode === 'mesm') {
       if (statusRef.current === 'playing' && audioRef.current) {
+        clearTimers();
         audioRef.current.pause();
         setStatus('paused');
         return;
       }
       if (statusRef.current === 'paused' && audioRef.current) {
-        void audioRef.current.play();
+        const audio = audioRef.current;
+        const sentence = sentencesRef.current[sentenceIndexRef.current];
+        const token = runTokenRef.current;
         setStatus('playing');
+        void audio.play().then(() => {
+          if (sentence && runTokenRef.current === token) {
+            startWordRaf(audio, sentence, token);
+          }
+        });
         return;
       }
       playFromSentence(sentenceIndexRef.current);
@@ -465,7 +521,7 @@ export function useSpeechEngine({
     }
 
     playFromSentence(sentenceIndexRef.current);
-  }, [clearTimers, isBrowserSpeechSupported, playFromSentence]);
+  }, [clearTimers, isBrowserSpeechSupported, playFromSentence, startWordRaf]);
 
   const stop = useCallback(() => {
     runTokenRef.current += 1;
@@ -507,8 +563,8 @@ export function useSpeechEngine({
     }
   }, [playFromSentence]);
 
-  const previewTinyVoice = useCallback(
-    async (speaker: TinySpeaker, sampleText?: string) => {
+  const previewMesmVoice = useCallback(
+    async (model: MesmModelId, sampleText?: string) => {
       runTokenRef.current += 1;
       const token = runTokenRef.current;
       clearTimers();
@@ -518,14 +574,14 @@ export function useSpeechEngine({
       }
       setStatus('idle');
       setCurrentWordIndex(-1);
-      setPreviewingVoiceURI(`tiny:${speaker}`);
+      setPreviewingVoiceURI(`mesm:${model}`);
       setIsSynthesizing(true);
 
       try {
         const line =
           sampleText?.trim() ||
           'The difference lives in tiny pauses between clauses and clear, natural pacing.';
-        const url = await fetchTinyTTSUrl(line, speaker, settingsRef.current.rate);
+        const url = await fetchMesmAudioUrl(line, model, settingsRef.current.rate);
         if (runTokenRef.current !== token) return;
 
         setIsSynthesizing(false);
@@ -533,19 +589,19 @@ export function useSpeechEngine({
         audio.volume = Math.max(0, Math.min(1, settingsRef.current.volume));
         previewAudioRef.current = audio;
         audio.onended = () => {
-          setPreviewingVoiceURI((prev) => (prev === `tiny:${speaker}` ? null : prev));
+          setPreviewingVoiceURI((prev) => (prev === `mesm:${model}` ? null : prev));
         };
         audio.onerror = () => {
-          setPreviewingVoiceURI((prev) => (prev === `tiny:${speaker}` ? null : prev));
+          setPreviewingVoiceURI((prev) => (prev === `mesm:${model}` ? null : prev));
         };
         await audio.play();
       } catch {
         setIsSynthesizing(false);
         setPreviewingVoiceURI(null);
-        setError('Could not preview TinyTTS right now.');
+        setError('Could not preview mesm-tts right now.');
       }
     },
-    [clearTimers, fetchTinyTTSUrl, isBrowserSpeechSupported, stopAudioEls]
+    [clearTimers, fetchMesmAudioUrl, isBrowserSpeechSupported, stopAudioEls]
   );
 
   const previewVoice = useCallback(
@@ -615,7 +671,7 @@ export function useSpeechEngine({
     skipPrev,
     restartIfPlaying,
     previewVoice,
-    previewTinyVoice,
+    previewMesmVoice,
     stopPreview,
   };
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download, Play, Pause, SkipBack, SkipForward, X } from 'lucide-react';
-import type { HighlightColor, HighlightMode, ReaderSettings, TinySpeaker, VoiceInfo } from '../types';
-import { TINY_VOICES } from '../types';
+import type { HighlightColor, HighlightMode, MesmModelId, ReaderSettings, VoiceInfo } from '../types';
+import { MESM_VOICES } from '../types';
 import { buildExtensionFiles } from '../utils/extensionGenerator';
 import { HIGHLIGHT_THEMES } from '../utils/speechUtils';
 
@@ -32,8 +32,10 @@ export function ExtensionView({
   const selectedFile = files.find((f) => f.path === selectedPath) || files[0];
   const formattedRate = `${settings.rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
   const activeVoiceName =
-    settings.engineMode === 'tinytts'
-      ? `TinyTTS ${settings.tinySpeaker === 'MALE' ? 'Male' : 'Female'}`
+    settings.engineMode === 'mesm'
+      ? settings.mesmModel === 'v59_turbo'
+        ? 'Heart v5.9 Turbo'
+        : 'Heart v5.9 HQ'
       : voices.find((v) => v.voice.voiceURI === settings.voiceURI)?.cleanName ||
         voices[0]?.cleanName ||
         'System Voice';
@@ -56,7 +58,7 @@ export function ExtensionView({
             Chrome Extension Package
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Includes both TinyTTS (inline 44.1 kHz playback via this server’s `/api/tts`) and offline Browser voices. Your chosen defaults are baked straight into the ZIP.
+            Includes mesm-tts (Heart v5.9 HQ &amp; Turbo WebAssembly) bundled right inside the ZIP so it works 100% offline with zero server—plus Browser voice fallback.
           </p>
         </div>
 
@@ -84,7 +86,7 @@ export function ExtensionView({
                 Cadence
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                TinyTTS · Free
+                mesm-tts · Offline
               </span>
             </div>
 
@@ -112,14 +114,14 @@ export function ExtensionView({
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => onUpdateSettings({ engineMode: 'tinytts' })}
+                  onClick={() => onUpdateSettings({ engineMode: 'mesm' })}
                   className={`h-7 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
-                    settings.engineMode === 'tinytts'
+                    settings.engineMode === 'mesm'
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  TinyTTS
+                  mesm-tts
                 </button>
                 <button
                   type="button"
@@ -135,30 +137,30 @@ export function ExtensionView({
               </div>
             </div>
 
-            {settings.engineMode === 'tinytts' ? (
+            {settings.engineMode === 'mesm' ? (
               <div>
                 <label
-                  htmlFor="popup-preview-tiny"
+                  htmlFor="popup-preview-mesm"
                   className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
                 >
-                  TinyTTS speaker
+                  mesm-tts model (local WASM)
                 </label>
                 <select
-                  id="popup-preview-tiny"
-                  value={settings.tinySpeaker}
+                  id="popup-preview-mesm"
+                  value={settings.mesmModel}
                   onChange={(e) =>
-                    onUpdateSettings({ tinySpeaker: e.target.value as TinySpeaker })
+                    onUpdateSettings({ mesmModel: e.target.value as MesmModelId })
                   }
                   className="w-full h-8 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 >
-                  {TINY_VOICES.map((v) => (
+                  {MESM_VOICES.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.name} (44.1 kHz)
+                      {v.name} ({v.sizeLabel})
                     </option>
                   ))}
                 </select>
                 <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-                  Plays inline on any page via this server’s `/api/tts` with Browser fallback.
+                  Bundled directly inside the extension. Works 100% offline with no server needed.
                 </p>
               </div>
             ) : (
@@ -407,7 +409,7 @@ export function ExtensionView({
             Included Source Files
           </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Flat ZIP root · Manifest V3 · TinyTTS + Browser fallback
+            Flat ZIP root · Manifest V3 · Bundled offline mesm-tts + Browser fallback
           </span>
         </div>
 

@@ -19,10 +19,10 @@ import type {
   ReaderSettings,
   SampleDocument,
   SentenceSpan,
-  TinySpeaker,
+  MesmModelId,
   VoiceInfo,
 } from '../types';
-import { TINY_VOICES } from '../types';
+import { MESM_VOICES } from '../types';
 import type { PlaybackStatus } from '../hooks/useSpeechEngine';
 import {
   HIGHLIGHT_THEMES,
@@ -159,7 +159,7 @@ export function ReaderView({
   };
 
   const formattedRate = `${settings.rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
-  const isTiny = settings.engineMode === 'tinytts';
+  const isMesm = settings.engineMode === 'mesm';
 
   return (
     <div className="max-w-[1280px] mx-auto px-6 py-8">
@@ -169,7 +169,7 @@ export function ReaderView({
             Natural Read Aloud for Chrome
           </h1>
           <p className="mt-1.5 text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
-            Ultra-lightweight TinyTTS (1.6M params, 44.1 kHz, CMU dictionary) plus built-in Browser voices—completely free with adjustable speeds.
+            Ultra-fast mesm-tts WebAssembly (Heart v5.9, under 1.1 MB, runs offline in your browser and Chrome extension) plus built-in Browser voices—completely free.
           </p>
         </div>
 
@@ -219,10 +219,10 @@ export function ReaderView({
               title={status === 'playing' ? 'Pause (Space)' : 'Play (Space)'}
               className="h-10 px-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-40 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isSynthesizing && isTiny ? (
+              {isSynthesizing && isMesm ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Synthesizing…</span>
+                  <span>Loading…</span>
                 </>
               ) : status === 'playing' ? (
                 <>
@@ -279,20 +279,20 @@ export function ReaderView({
             <div className="inline-flex items-center h-9 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
-                onClick={() => onUpdateSettings({ engineMode: 'tinytts' }, true)}
+                onClick={() => onUpdateSettings({ engineMode: 'mesm' }, true)}
                 className={`h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isTiny
+                  isMesm
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                TinyTTS
+                mesm-tts
               </button>
               <button
                 type="button"
                 onClick={() => onUpdateSettings({ engineMode: 'browser' }, true)}
                 className={`h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  !isTiny
+                  !isMesm
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
@@ -306,18 +306,18 @@ export function ReaderView({
             </label>
             <div className="relative flex items-center">
               <Volume2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
-              {isTiny ? (
+              {isMesm ? (
                 <select
                   id="quick-voice-select"
-                  value={settings.tinySpeaker}
+                  value={settings.mesmModel}
                   onChange={(e) =>
-                    onUpdateSettings({ tinySpeaker: e.target.value as TinySpeaker }, true)
+                    onUpdateSettings({ mesmModel: e.target.value as MesmModelId }, true)
                   }
-                  className="h-9 pl-8 pr-6 max-w-[180px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 cursor-pointer"
+                  className="h-9 pl-8 pr-6 max-w-[190px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 cursor-pointer"
                 >
-                  {TINY_VOICES.map((v) => (
+                  {MESM_VOICES.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.name} (44.1 kHz)
+                      {v.name} ({v.sizeLabel})
                     </option>
                   ))}
                 </select>
@@ -448,7 +448,7 @@ export function ReaderView({
                   step={0.02}
                   value={settings.pitch}
                   onChange={(e) =>
-                    onUpdateSettings({ pitch: Number(e.target.value) }, !isTiny)
+                    onUpdateSettings({ pitch: Number(e.target.value) }, !isMesm)
                   }
                   className="w-full cadence-range"
                 />
@@ -577,9 +577,9 @@ export function ReaderView({
         </div>
       )}
 
-      {!isSupported && !isTiny && (
+      {!isSupported && !isMesm && (
         <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200">
-          Browser speech synthesis is unavailable here. Switch to TinyTTS for instant playback.
+          Browser speech synthesis is unavailable here. Switch to mesm-tts for instant local playback.
         </div>
       )}
 

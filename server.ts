@@ -1,107 +1,113 @@
 import express from 'express';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { createRequire } from 'module';
-import crypto from 'crypto';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const require = createRequire(import.meta.url);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Lazy singleton TinyTTS instance + request serializer (prevents temp-file races)
-interface TinyTTSInstance {
-  speak: (
-    text: string,
-    options?: { output?: string; speaker?: 'FEMALE' | 'MALE'; speed?: number }
-  ) => Promise<Buffer>;
-  dispose?: () => Promise<void>;
+type MesmModelId = 'v59_hq' | 'v59_turbo';
+
+interface MesmInstance {
+  sampleRate: number;
+  synth: (text: string, opts?: { speed?: number }) => Promise<Float32Array>;
 }
 
-let tinyInstance: TinyTTSInstance | null = null;
-let tinyInitPromise: Promise<TinyTTSInstance> | null = null;
-let synthQueue: Promise<unknown> = Promise.resolve();
-
-// Small in-memory WAV cache so replays and repeated previews are instant
+const mesmInstances = new Map<MesmModelId, MesmInstance>();
+const mesmInitPromises = new Map<MesmModelId, Promise<MesmInstance>>();
 const MAX_CACHE_ENTRIES = 60;
 const audioCache = new Map<string, Buffer>();
 
-async function getTinyTTS(): Promise<TinyTTSInstance> {
-  if (tinyInstance) return tinyInstance;
-  if (tinyInitPromise) return tinyInitPromise;
+function resolveParadeeUrl(): string {
+  const candidates = [
+    path.join(__dirname, 'public', 'mesm-tts', 'v5', 'paradee.mjs'),
+    path.join(__dirname, 'dist', 'mesm-tts', 'v5', 'paradee.mjs'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return pathToFileURL(candidate).href;
+    }
+  }
+  throw new Error('Could not find mesm-tts runtime (paradee.mjs).');
+}
 
-  tinyInitPromise = (async () => {
-    const TinyTTS = require('tiny-tts') as new () => TinyTTSInstance;
-    const instance = new TinyTTS();
-    tinyInstance = instance;
+function encodeWav16(samples: Float32Array, sampleRate: number): Buffer {
+  const numSamples = samples.length;
+  const byteLength = 44 + numSamples * 2;
+  const buf = Buffer.allocUnsafe(byteLength);
+
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(byteLength - 8, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16); // PCM chunk size
+  buf.writeUInt16LE(1, 20); // PCM format
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28); // byte rate
+  buf.writeUInt16LE(2, 32); // block align
+  buf.writeUInt16LE(16, 34); // bits per sample
+  buf.write('data', 36);
+  buf.writeUInt32LE(numSamples * 2, 40);
+
+  for (let i = 0; i < numSamples; i += 1) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    buf.writeInt16LE(s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), 44 + i * 2);
+  }
+  return buf;
+}
+
+async function getMesm(model: MesmModelId): Promise<MesmInstance> {
+  const existing = mesmInstances.get(model);
+  if (existing) return existing;
+
+  const pending = mesmInitPromises.get(model);
+  if (pending) return pending;
+
+  const init = (async () => {
+    const mod = (await import(resolveParadeeUrl())) as {
+      loadParadee: (opts: { model: MesmModelId }) => Promise<MesmInstance>;
+    };
+    const instance = await mod.loadParadee({ model });
+    mesmInstances.set(model, instance);
     return instance;
   })();
 
+  mesmInitPromises.set(model, init);
   try {
-    return await tinyInitPromise;
+    return await init;
   } catch (err) {
-    tinyInitPromise = null;
+    mesmInitPromises.delete(model);
     throw err;
   }
 }
 
-function synthesizeWav(
-  text: string,
-  speaker: 'FEMALE' | 'MALE',
-  speed: number
-): Promise<Buffer> {
+async function synthesizeWav(text: string, model: MesmModelId, speed: number): Promise<Buffer> {
   const safeSpeed = Math.max(0.5, Math.min(3.0, Math.round(speed * 20) / 20));
-  const cacheKey = `${speaker}:${safeSpeed.toFixed(2)}:${text}`;
-  const cached = audioCache.get(cacheKey);
-  if (cached) {
-    return Promise.resolve(cached);
+  const key = `${model}:${safeSpeed.toFixed(2)}:${text}`;
+  const cached = audioCache.get(key);
+  if (cached) return cached;
+
+  const tts = await getMesm(model);
+  const samples = await tts.synth(text, { speed: safeSpeed });
+  const wav = encodeWav16(samples, tts.sampleRate || 24000);
+
+  if (audioCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = audioCache.keys().next().value;
+    if (oldestKey) audioCache.delete(oldestKey);
   }
-
-  const job = synthQueue.then(async () => {
-    const hit = audioCache.get(cacheKey);
-    if (hit) return hit;
-
-    const tts = await getTinyTTS();
-    const tmpFile = path.join(os.tmpdir(), `cadence-tinytts-${crypto.randomUUID()}.wav`);
-    try {
-      const buf = await tts.speak(text, {
-        output: tmpFile,
-        speaker,
-        speed: safeSpeed,
-      });
-      const wavBuffer = Buffer.isBuffer(buf) ? buf : fs.readFileSync(tmpFile);
-
-      if (audioCache.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = audioCache.keys().next().value;
-        if (oldestKey) audioCache.delete(oldestKey);
-      }
-      audioCache.set(cacheKey, wavBuffer);
-      return wavBuffer;
-    } finally {
-      if (fs.existsSync(tmpFile)) {
-        try {
-          fs.unlinkSync(tmpFile);
-        } catch {
-          // Ignore temp cleanup failures
-        }
-      }
-    }
-  });
-
-  synthQueue = job.catch(() => undefined);
-  return job;
+  audioCache.set(key, wav);
+  return wav;
 }
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
-  // Allow the unpacked Chrome extension to stream TinyTTS directly on any webpage
   app.use('/api/tts', (_req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -114,7 +120,11 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, engine: 'tiny-tts', ready: tinyInstance !== null });
+    res.json({
+      ok: true,
+      engine: 'mesm-tts',
+      models: Array.from(mesmInstances.keys()),
+    });
   });
 
   app.post('/api/tts', async (req, res) => {
@@ -125,21 +135,21 @@ async function startServer() {
         return;
       }
       const text = rawText.slice(0, 1200);
-      const speaker: 'FEMALE' | 'MALE' =
-        String(req.body?.speaker || 'FEMALE').toUpperCase() === 'MALE' ? 'MALE' : 'FEMALE';
+      const model: MesmModelId =
+        req.body?.model === 'v59_turbo' ? 'v59_turbo' : 'v59_hq';
       const parsedSpeed = Number(req.body?.speed ?? 1.0);
       const speed = Number.isFinite(parsedSpeed)
         ? Math.max(0.5, Math.min(3.0, parsedSpeed))
         : 1.0;
 
-      const wav = await synthesizeWav(text, speaker, speed);
+      const wav = await synthesizeWav(text, model, speed);
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(wav);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'TinyTTS synthesis failed.';
-      console.error('[TinyTTS API Error]', message);
-      res.status(500).json({ error: 'Could not synthesize audio with TinyTTS.' });
+      const message = err instanceof Error ? err.message : 'mesm-tts synthesis failed.';
+      console.error('[mesm-tts API Error]', message);
+      res.status(500).json({ error: 'Could not synthesize audio with mesm-tts.' });
     }
   });
 
@@ -158,7 +168,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cadence running on http://localhost:${PORT} (TinyTTS ready)`);
+    console.log(`Cadence running on http://localhost:${PORT} (mesm-tts ready)`);
   });
 }
 
